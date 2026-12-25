@@ -1,15 +1,20 @@
-import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { NextResponse, type NextRequest } from "next/server";
 
-// Các route công khai có cơ chế xác thực riêng (token / CRON_SECRET / x-api-key)
+// Các route công khai có cơ chế xác thực riêng (token / CRON_SECRET / x-api-key) hoặc kiểm tra phiên
 const PUBLIC_API_PREFIXES = [
+  "/api/auth/",
   "/api/ical/export/",
   "/api/cron/sync-ical",
   "/api/webhooks/booking-email",
 ];
 
 // Các route chỉ dành cho ADMIN và MANAGER
-const PRIVILEGED_PAGE_PREFIXES = ["/reports", "/settings/ota", "/settings/rooms"];
+const PRIVILEGED_PAGE_PREFIXES = [
+  "/reports",
+  "/settings/ota",
+  "/settings/rooms",
+];
 const PRIVILEGED_API_PREFIXES = [
   "/api/reports",
   "/api/ota/rooms",
@@ -32,6 +37,18 @@ function startsWithAny(pathname: string, prefixes: string[]): boolean {
   return prefixes.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
+}
+
+function sanitizeNextPath(raw: string | null): string {
+  if (
+    !raw ||
+    !raw.startsWith("/") ||
+    raw.startsWith("//") ||
+    raw.startsWith("/login")
+  ) {
+    return "/calendar";
+  }
+  return raw;
 }
 
 function normalizeRole(raw: unknown): string {
@@ -58,6 +75,7 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
+  const isLoginPage = pathname === "/login";
   const isProtectedPage = startsWithAny(pathname, PROTECTED_PAGE_PREFIXES);
   const isPrivilegedPage = startsWithAny(pathname, PRIVILEGED_PAGE_PREFIXES);
   const isPrivilegedApi = startsWithAny(pathname, PRIVILEGED_API_PREFIXES);
@@ -65,7 +83,7 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/api/") &&
     !PUBLIC_API_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 
-  if (!isProtectedPage && !isProtectedApi) {
+  if (!isLoginPage && !isProtectedPage && !isProtectedApi) {
     return NextResponse.next();
   }
 
@@ -91,6 +109,19 @@ export async function middleware(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
+
+  // Nếu đã đăng nhập mà mở trang /login -> chuyển thẳng vào Lịch phòng (hoặc trang đích hợp lệ)
+  if (isLoginPage) {
+    if (user) {
+      const targetUrl = request.nextUrl.clone();
+      targetUrl.pathname = sanitizeNextPath(
+        request.nextUrl.searchParams.get("next")
+      );
+      targetUrl.search = "";
+      return NextResponse.redirect(targetUrl);
+    }
+    return response;
+  }
 
   if (!user) {
     if (isProtectedApi) {
@@ -130,6 +161,7 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/login",
     "/calendar/:path*",
     "/front-desk/:path*",
     "/housekeeping/:path*",

@@ -16,6 +16,7 @@ import {
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 type FilterStatus = "ALL" | HousekeepingStatus;
 
@@ -166,15 +167,18 @@ export function HousekeepingClient() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={loadRooms}
-            disabled={loading}
-            className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
-            aria-label="Làm mới danh sách"
-          >
-            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadRooms}
+              disabled={loading}
+              className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
+              aria-label="Làm mới danh sách"
+            >
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
+            </button>
+            <UserSessionBar compact />
+          </div>
         </div>
       </header>
 

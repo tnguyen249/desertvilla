@@ -6,6 +6,7 @@ datasource db {
   provider  = "postgresql"
   url       = env("DATABASE_URL")
   directUrl = env("DIRECT_URL")
+  schemas   = ["desertvilla"]
 }
 
 // ==========================================
@@ -17,6 +18,8 @@ enum HousekeepingStatus {
   DIRTY // Chưa dọn
   INSPECTING // Đang kiểm tra
   MAINTENANCE // Bảo trì
+
+  @@schema("desertvilla")
 }
 
 enum BookingSource {
@@ -25,6 +28,8 @@ enum BookingSource {
   AGODA // Agoda
   WALK_IN // Khách lẻ (vãng lai)
   FACEBOOK // Facebook
+
+  @@schema("desertvilla")
 }
 
 enum BookingStatus {
@@ -33,6 +38,8 @@ enum BookingStatus {
   CHECKED_OUT // Đã trả phòng
   CANCELLED // Đã hủy
   NO_SHOW // Không đến
+
+  @@schema("desertvilla")
 }
 
 enum PaymentMethod {
@@ -40,23 +47,31 @@ enum PaymentMethod {
   BANK_TRANSFER // Chuyển khoản
   CARD // Thẻ
   OTA_COLLECT // Thu hộ OTA
+
+  @@schema("desertvilla")
 }
 
 enum SyncStatus {
   SUCCESS // Thành công
   ERROR // Lỗi
   OVERBOOKING_ALERT // Cảnh báo đặt trùng
+
+  @@schema("desertvilla")
 }
 
 enum UserRole {
   ADMIN // Quản trị viên
   MANAGER // Quản lý
   RECEPTIONIST // Lễ tân
+
+  @@schema("desertvilla")
 }
 
 enum CashDirection {
   INCOME // Thu
   EXPENSE // Chi
+
+  @@schema("desertvilla")
 }
 
 // ==========================================
@@ -75,6 +90,7 @@ model RoomType {
   updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("room_types")
+  @@schema("desertvilla")
 }
 
 model Room {
@@ -96,6 +112,7 @@ model Room {
   @@index([zone])
   @@index([housekeepingStatus])
   @@map("rooms")
+  @@schema("desertvilla")
 }
 
 model Guest {
@@ -113,6 +130,7 @@ model Guest {
   @@index([phone])
   @@index([idNumber])
   @@map("guests")
+  @@schema("desertvilla")
 }
 
 model Booking {
@@ -143,6 +161,7 @@ model Booking {
   @@index([status])
   @@index([source])
   @@map("bookings")
+  @@schema("desertvilla")
 }
 
 model ExtraCharge {
@@ -157,6 +176,7 @@ model ExtraCharge {
 
   @@index([bookingId])
   @@map("extra_charges")
+  @@schema("desertvilla")
 }
 
 model Payment {
@@ -171,6 +191,7 @@ model Payment {
   @@index([bookingId])
   @@index([paidAt])
   @@map("payments")
+  @@schema("desertvilla")
 }
 
 model SyncLog {
@@ -189,6 +210,7 @@ model SyncLog {
   @@index([syncedAt])
   @@index([resolvedAt])
   @@map("sync_logs")
+  @@schema("desertvilla")
 }
 
 model CashTransaction {
@@ -205,6 +227,7 @@ model CashTransaction {
   @@index([direction])
   @@index([occurredAt])
   @@map("cash_transactions")
+  @@schema("desertvilla")
 }
 
 model ShiftHandover {
@@ -225,6 +248,7 @@ model ShiftHandover {
 
   @@index([closedAt])
   @@map("shift_handovers")
+  @@schema("desertvilla")
 }
 
 model User {
@@ -236,4 +260,5 @@ model User {
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("users")
+  @@schema("desertvilla")
 }

@@ -22,9 +22,10 @@ export async function getCurrentUserRole(): Promise<{
 
   if (dbUser) return dbUser;
 
-  const metaRole =
+  const rawMetaRole =
     (user.app_metadata?.role as string | undefined) ??
     (user.user_metadata?.role as string | undefined);
+  const metaRole = rawMetaRole?.trim().toUpperCase();
 
   if (
     metaRole === UserRole.ADMIN ||
@@ -38,5 +39,6 @@ export async function getCurrentUserRole(): Promise<{
 }
 
 export function isManagerOrAdmin(role: UserRole | string | undefined): boolean {
-  return role === UserRole.ADMIN || role === UserRole.MANAGER;
+  const normalized = role?.trim().toUpperCase();
+  return normalized === UserRole.ADMIN || normalized === UserRole.MANAGER;
 }

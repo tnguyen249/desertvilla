@@ -92,10 +92,11 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  const role =
+  const rawRole =
     (user.app_metadata?.role as string | undefined) ??
     (user.user_metadata?.role as string | undefined) ??
     "RECEPTIONIST";
+  const role = rawRole.trim().toUpperCase();
 
   const isPrivilegedUser = role === "ADMIN" || role === "MANAGER";
 

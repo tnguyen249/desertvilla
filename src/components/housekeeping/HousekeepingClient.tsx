@@ -1,0 +1,335 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  CalendarDays,
+  CheckCircle2,
+  Home,
+  RefreshCw,
+  Sparkles,
+} from "lucide-react";
+import type { HousekeepingStatus } from "@prisma/client";
+import type { RoomDTO } from "@/types/calendar";
+import {
+  HOUSEKEEPING_DOT_COLORS,
+  HOUSEKEEPING_LABELS,
+} from "@/lib/constants";
+import { cn } from "@/lib/utils";
+
+type FilterStatus = "ALL" | HousekeepingStatus;
+
+const STATUS_BADGE_CLASSES: Record<HousekeepingStatus, string> = {
+  DIRTY: "bg-rose-100 text-rose-800 border-rose-200",
+  INSPECTING: "bg-amber-100 text-amber-800 border-amber-200",
+  CLEAN: "bg-emerald-100 text-emerald-800 border-emerald-200",
+  MAINTENANCE: "bg-slate-200 text-slate-800 border-slate-300",
+};
+
+const PRIORITY_ORDER: Record<HousekeepingStatus, number> = {
+  DIRTY: 0,
+  INSPECTING: 1,
+  MAINTENANCE: 2,
+  CLEAN: 3,
+};
+
+export function HousekeepingClient() {
+  const [rooms, setRooms] = useState<RoomDTO[]>([]);
+  const [statusFilter, setStatusFilter] = useState<FilterStatus>("DIRTY");
+  const [zoneFilter, setZoneFilter] = useState<string>("ALL");
+  const [loading, setLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadRooms = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/rooms", { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể tải danh sách buồng phòng.");
+        return;
+      }
+      setRooms(data as RoomDTO[]);
+    } catch {
+      setError(
+        "Không thể kết nối cơ sở dữ liệu. Vui lòng kiểm tra file .env (Supabase)."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRooms();
+  }, [loadRooms]);
+
+  const updateStatus = async (room: RoomDTO, nextStatus: HousekeepingStatus) => {
+    setUpdatingId(room.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/rooms/${room.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ housekeepingStatus: nextStatus }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể cập nhật trạng thái phòng.");
+        return;
+      }
+      setRooms((prev) =>
+        prev.map((item) => (item.id === room.id ? (data as RoomDTO) : item))
+      );
+      setNotice(
+        `Phòng ${room.roomNumber} đã chuyển sang "${HOUSEKEEPING_LABELS[nextStatus]}".`
+      );
+    } catch {
+      setError("Lỗi kết nối máy chủ. Vui lòng thử lại.");
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const zones = useMemo(
+    () => Array.from(new Set(rooms.map((r) => r.zone))),
+    [rooms]
+  );
+
+  const counts = useMemo(() => {
+    const result: Record<HousekeepingStatus, number> = {
+      DIRTY: 0,
+      INSPECTING: 0,
+      CLEAN: 0,
+      MAINTENANCE: 0,
+    };
+    for (const r of rooms) {
+      result[r.housekeepingStatus] += 1;
+    }
+    return result;
+  }, [rooms]);
+
+  const visibleRooms = useMemo(() => {
+    return rooms
+      .filter((r) => {
+        if (statusFilter !== "ALL" && r.housekeepingStatus !== statusFilter) {
+          return false;
+        }
+        if (zoneFilter !== "ALL" && r.zone !== zoneFilter) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const diff =
+          PRIORITY_ORDER[a.housekeepingStatus] -
+          PRIORITY_ORDER[b.housekeepingStatus];
+        if (diff !== 0) return diff;
+        return a.roomNumber.localeCompare(b.roomNumber);
+      });
+  }, [rooms, statusFilter, zoneFilter]);
+
+  return (
+    <div className="min-h-screen bg-background pb-10">
+      <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <Link
+              href="/"
+              className="rounded-md border p-2 text-muted-foreground hover:bg-muted"
+              aria-label="Về trang chủ"
+            >
+              <Home className="h-4 w-4" />
+            </Link>
+            <div>
+              <h1 className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
+                <Sparkles className="h-5 w-5 text-primary" />
+                Buồng phòng
+              </h1>
+              <p className="text-xs text-muted-foreground">
+                Ưu tiên phòng chưa dọn — bấm 1 nút để hoàn tất
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Link
+              href="/calendar"
+              className="inline-flex items-center gap-1 rounded-md border px-2.5 py-2 text-xs font-medium hover:bg-muted sm:text-sm"
+            >
+              <CalendarDays className="h-4 w-4" />
+              <span className="hidden sm:inline">Lịch phòng</span>
+            </Link>
+            <button
+              type="button"
+              onClick={loadRooms}
+              disabled={loading}
+              className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
+              aria-label="Làm mới danh sách"
+            >
+              <RefreshCw
+                className={cn("h-4 w-4", loading && "animate-spin")}
+              />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl space-y-4 px-4 py-4">
+        {/* Thẻ thống kê nhanh tối ưu chạm trên mobile */}
+        <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {(
+            ["DIRTY", "INSPECTING", "CLEAN", "MAINTENANCE"] as const
+          ).map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => setStatusFilter(status)}
+              className={cn(
+                "flex flex-col items-start rounded-xl border bg-card p-3 text-left transition-all",
+                statusFilter === status
+                  ? "border-primary ring-2 ring-primary/20"
+                  : "hover:bg-secondary/40"
+              )}
+            >
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <span
+                  className={cn(
+                    "h-2.5 w-2.5 rounded-full",
+                    HOUSEKEEPING_DOT_COLORS[status]
+                  )}
+                />
+                {HOUSEKEEPING_LABELS[status]}
+              </span>
+              <span className="mt-1 text-2xl font-bold">{counts[status]}</span>
+            </button>
+          ))}
+        </section>
+
+        {/* Bộ lọc */}
+        <section className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setStatusFilter("ALL")}
+            className={cn(
+              "rounded-full border px-3.5 py-2 text-xs font-medium",
+              statusFilter === "ALL"
+                ? "border-primary bg-primary text-primary-foreground"
+                : "bg-card hover:bg-muted"
+            )}
+          >
+            Tất cả ({rooms.length})
+          </button>
+          <select
+            value={zoneFilter}
+            onChange={(e) => setZoneFilter(e.target.value)}
+            className="rounded-full border bg-card px-3.5 py-2 text-xs font-medium"
+            aria-label="Lọc khu vực"
+          >
+            <option value="ALL">Tất cả khu vực</option>
+            {zones.map((z) => (
+              <option key={z} value={z}>
+                {z}
+              </option>
+            ))}
+          </select>
+        </section>
+
+        {error && (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+            {notice}
+          </div>
+        )}
+
+        {/* Danh sách thẻ phòng lớn dễ bấm bằng 1 tay */}
+        <section className="space-y-3">
+          {loading ? (
+            <div className="rounded-xl border bg-card p-8 text-center text-sm text-muted-foreground">
+              Đang tải danh sách phòng...
+            </div>
+          ) : visibleRooms.length === 0 ? (
+            <div className="rounded-xl border border-dashed bg-card p-8 text-center text-sm text-muted-foreground">
+              {statusFilter === "DIRTY"
+                ? "Tuyệt vời! Hiện không còn phòng nào chưa dọn."
+                : "Không có phòng nào phù hợp bộ lọc."}
+            </div>
+          ) : (
+            visibleRooms.map((room) => (
+              <div
+                key={room.id}
+                className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xl font-bold">{room.roomNumber}</span>
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+                        STATUS_BADGE_CLASSES[room.housekeepingStatus]
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "h-2 w-2 rounded-full",
+                          HOUSEKEEPING_DOT_COLORS[room.housekeepingStatus]
+                        )}
+                      />
+                      {HOUSEKEEPING_LABELS[room.housekeepingStatus]}
+                    </span>
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    {room.roomType.name} • {room.zone}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {room.housekeepingStatus !== "CLEAN" ? (
+                    <button
+                      type="button"
+                      disabled={updatingId === room.id}
+                      onClick={() => updateStatus(room, "CLEAN")}
+                      className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 sm:flex-none"
+                    >
+                      <CheckCircle2 className="h-5 w-5" />
+                      {updatingId === room.id
+                        ? "Đang cập nhật..."
+                        : "Đã dọn xong (Sẵn sàng)"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={updatingId === room.id}
+                      onClick={() => updateStatus(room, "DIRTY")}
+                      className="inline-flex min-h-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                    >
+                      Đánh dấu chưa dọn
+                    </button>
+                  )}
+
+                  {room.housekeepingStatus === "DIRTY" && (
+                    <button
+                      type="button"
+                      disabled={updatingId === room.id}
+                      onClick={() => updateStatus(room, "INSPECTING")}
+                      className="inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 py-2 text-xs font-medium hover:bg-muted disabled:opacity-60"
+                    >
+                      Đang kiểm tra
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </section>
+      </main>
+    </div>
+  );
+}

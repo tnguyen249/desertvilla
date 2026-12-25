@@ -1,0 +1,380 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { X } from "lucide-react";
+import type { BookingSource, PaymentMethod } from "@prisma/client";
+import type { BookingDTO, RoomDTO } from "@/types/calendar";
+import {
+  BOOKING_SOURCE_LABELS,
+  PAYMENT_METHOD_LABELS,
+} from "@/lib/constants";
+import { formatCurrency } from "@/lib/format";
+
+interface QuickBookingModalProps {
+  open: boolean;
+  onClose: () => void;
+  rooms: RoomDTO[];
+  initialRoomId: string;
+  initialCheckInDate: string;
+  onCreated: (booking: BookingDTO) => void;
+}
+
+function addDaysStr(dateStr: string, offset: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + offset)).toISOString().slice(0, 10);
+}
+
+function diffNights(checkInStr: string, checkOutStr: string): number {
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(checkInStr) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(checkOutStr)
+  ) {
+    return 0;
+  }
+  const [iy, im, id] = checkInStr.split("-").map(Number);
+  const [oy, om, od] = checkOutStr.split("-").map(Number);
+  return Math.round(
+    (Date.UTC(oy, om - 1, od) - Date.UTC(iy, im - 1, id)) / (1000 * 60 * 60 * 24)
+  );
+}
+
+export function QuickBookingModal({
+  open,
+  onClose,
+  rooms,
+  initialRoomId,
+  initialCheckInDate,
+  onCreated,
+}: QuickBookingModalProps) {
+  const [roomId, setRoomId] = useState(initialRoomId);
+  const [checkInDate, setCheckInDate] = useState(initialCheckInDate);
+  const [checkOutDate, setCheckOutDate] = useState(addDaysStr(initialCheckInDate, 1));
+  const [guestName, setGuestName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
+  const [guestIdNumber, setGuestIdNumber] = useState("");
+  const [adults, setAdults] = useState(2);
+  const [children, setChildren] = useState(0);
+  const [roomPrice, setRoomPrice] = useState(0);
+  const [source, setSource] = useState<BookingSource>("DIRECT");
+  const [initialPaymentAmount, setInitialPaymentAmount] = useState(0);
+  const [initialPaymentMethod, setInitialPaymentMethod] =
+    useState<PaymentMethod>("CASH");
+  const [notes, setNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const selectedRoom =
+      rooms.find((r) => r.id === initialRoomId) ?? rooms[0] ?? null;
+    setRoomId(selectedRoom?.id ?? "");
+    setCheckInDate(initialCheckInDate);
+    setCheckOutDate(addDaysStr(initialCheckInDate, 1));
+    setGuestName("");
+    setGuestPhone("");
+    setGuestIdNumber("");
+    setAdults(2);
+    setChildren(0);
+    setRoomPrice(selectedRoom?.roomType.basePrice ?? 650000);
+    setSource("DIRECT");
+    setInitialPaymentAmount(0);
+    setInitialPaymentMethod("CASH");
+    setNotes("");
+    setError(null);
+  }, [open, initialRoomId, initialCheckInDate, rooms]);
+
+  const handleRoomChange = (nextRoomId: string) => {
+    setRoomId(nextRoomId);
+    const room = rooms.find((r) => r.id === nextRoomId);
+    if (room) setRoomPrice(room.roomType.basePrice);
+  };
+
+  const nights = useMemo(
+    () => diffNights(checkInDate, checkOutDate),
+    [checkInDate, checkOutDate]
+  );
+  const estimatedTotal = nights > 0 ? nights * roomPrice : 0;
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (nights <= 0) {
+      setError("Ngày trả phòng phải sau ngày nhận phòng.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roomId,
+          guestName,
+          guestPhone: guestPhone || null,
+          guestIdNumber: guestIdNumber || null,
+          checkInDate,
+          checkOutDate,
+          adults,
+          children,
+          roomPrice,
+          source,
+          notes: notes || null,
+          initialPaymentAmount,
+          initialPaymentMethod,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể tạo đơn đặt phòng.");
+        return;
+      }
+      onCreated(data as BookingDTO);
+      onClose();
+    } catch {
+      setError("Lỗi kết nối máy chủ. Vui lòng thử lại.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quick-booking-title"
+    >
+      <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-xl border bg-card text-card-foreground shadow-xl">
+        <div className="sticky top-0 flex items-center justify-between border-b bg-card px-5 py-4">
+          <div>
+            <h2 id="quick-booking-title" className="text-lg font-semibold">
+              Tạo đơn đặt phòng nhanh
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              Hệ thống tự động kiểm tra trùng lịch trước khi lưu.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Đóng"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-4 p-5">
+          {error && (
+            <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700">
+              {error}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Phòng</label>
+              <select
+                value={roomId}
+                onChange={(e) => handleRoomChange(e.target.value)}
+                required
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                {rooms.map((room) => (
+                  <option key={room.id} value={room.id}>
+                    {room.roomNumber} — {room.roomType.name} ({room.zone})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Nguồn đặt phòng</label>
+              <select
+                value={source}
+                onChange={(e) => setSource(e.target.value as BookingSource)}
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                {Object.entries(BOOKING_SOURCE_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Ngày nhận phòng</label>
+              <input
+                type="date"
+                value={checkInDate}
+                onChange={(e) => setCheckInDate(e.target.value)}
+                required
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Ngày trả phòng</label>
+              <input
+                type="date"
+                value={checkOutDate}
+                onChange={(e) => setCheckOutDate(e.target.value)}
+                required
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1 sm:col-span-2">
+              <label className="text-sm font-medium">
+                Họ tên khách lưu trú <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                value={guestName}
+                onChange={(e) => setGuestName(e.target.value)}
+                placeholder="VD: Nguyễn Văn An"
+                required
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Số điện thoại</label>
+              <input
+                type="tel"
+                value={guestPhone}
+                onChange={(e) => setGuestPhone(e.target.value)}
+                placeholder="VD: 0905123456"
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-sm font-medium">CCCD / Hộ chiếu</label>
+              <input
+                type="text"
+                value={guestIdNumber}
+                onChange={(e) => setGuestIdNumber(e.target.value)}
+                placeholder="Tùy chọn"
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Người lớn</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={adults}
+                onChange={(e) => setAdults(Number(e.target.value))}
+                required
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Trẻ em</label>
+              <input
+                type="number"
+                min={0}
+                max={20}
+                value={children}
+                onChange={(e) => setChildren(Number(e.target.value))}
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Giá/đêm (₫)</label>
+              <input
+                type="number"
+                min={0}
+                step={10000}
+                value={roomPrice}
+                onChange={(e) => setRoomPrice(Number(e.target.value))}
+                required
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Tiền cọc ban đầu (₫)</label>
+              <input
+                type="number"
+                min={0}
+                step={10000}
+                value={initialPaymentAmount}
+                onChange={(e) => setInitialPaymentAmount(Number(e.target.value))}
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Hình thức cọc</label>
+              <select
+                value={initialPaymentMethod}
+                onChange={(e) =>
+                  setInitialPaymentMethod(e.target.value as PaymentMethod)
+                }
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                {Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-sm font-medium">Ghi chú</label>
+            <textarea
+              rows={2}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Yêu cầu đặc biệt, giờ dự kiến đến..."
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+            />
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg bg-secondary/70 px-4 py-3 text-sm">
+            <span className="text-muted-foreground">
+              Tạm tính ({nights > 0 ? `${nights} đêm` : "chưa hợp lệ"})
+            </span>
+            <span className="text-base font-bold text-primary">
+              {formatCurrency(estimatedTotal)}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t pt-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border px-4 py-2 text-sm font-medium hover:bg-muted"
+            >
+              Đóng
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+            >
+              {submitting ? "Đang lưu..." : "Xác nhận đặt phòng"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

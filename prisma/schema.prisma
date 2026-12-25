@@ -1,0 +1,193 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ==========================================
+// ENUMS NGHIỆP VỤ KHÁCH SẠN
+// ==========================================
+
+enum HousekeepingStatus {
+  CLEAN // Sẵn sàng
+  DIRTY // Chưa dọn
+  INSPECTING // Đang kiểm tra
+  MAINTENANCE // Bảo trì
+}
+
+enum BookingSource {
+  DIRECT // Đặt trực tiếp
+  BOOKING_COM // Booking.com
+  AGODA // Agoda
+  WALK_IN // Khách lẻ (vãng lai)
+  FACEBOOK // Facebook
+}
+
+enum BookingStatus {
+  CONFIRMED // Đã xác nhận
+  CHECKED_IN // Đang ở
+  CHECKED_OUT // Đã trả phòng
+  CANCELLED // Đã hủy
+  NO_SHOW // Không đến
+}
+
+enum PaymentMethod {
+  CASH // Tiền mặt
+  BANK_TRANSFER // Chuyển khoản
+  CARD // Thẻ
+  OTA_COLLECT // Thu hộ OTA
+}
+
+enum SyncStatus {
+  SUCCESS // Thành công
+  ERROR // Lỗi
+  OVERBOOKING_ALERT // Cảnh báo đặt trùng
+}
+
+enum UserRole {
+  ADMIN // Quản trị viên
+  MANAGER // Quản lý
+  RECEPTIONIST // Lễ tân
+}
+
+// ==========================================
+// MODELS
+// ==========================================
+
+model RoomType {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  basePrice   Int // Giá cơ bản / đêm (VNĐ, số nguyên)
+  maxGuests   Int
+  description String?
+  rooms       Room[]
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("room_types")
+}
+
+model Room {
+  id                 String             @id @default(cuid())
+  roomNumber         String             @unique
+  zone               String // VD: Dãy Vườn, Dãy Hồ Bơi
+  roomTypeId         String
+  roomType           RoomType           @relation(fields: [roomTypeId], references: [id], onDelete: Restrict)
+  housekeepingStatus HousekeepingStatus @default(CLEAN)
+  icalImportUrl      String?
+  icalExportToken    String             @unique @default(cuid())
+  bookings           Booking[]
+  syncLogs           SyncLog[]
+  createdAt          DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(3)
+
+  @@index([roomTypeId])
+  @@index([zone])
+  @@index([housekeepingStatus])
+  @@map("rooms")
+}
+
+model Guest {
+  id          String    @id @default(cuid())
+  fullName    String
+  phone       String?
+  email       String?
+  idNumber    String? // CCCD / Hộ chiếu
+  nationality String    @default("Việt Nam")
+  notes       String?
+  bookings    Booking[]
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@index([phone])
+  @@index([idNumber])
+  @@map("guests")
+}
+
+model Booking {
+  id           String        @id @default(cuid())
+  bookingCode  String        @unique
+  roomId       String
+  room         Room          @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  guestId      String
+  guest        Guest         @relation(fields: [guestId], references: [id], onDelete: Restrict)
+  checkIn      DateTime      @db.Timestamptz(3)
+  checkOut     DateTime      @db.Timestamptz(3)
+  adults       Int           @default(2)
+  children     Int           @default(0)
+  roomPrice    Int // Đơn giá phòng / đêm tại thời điểm đặt (VNĐ)
+  totalAmount  Int // Tổng tiền phòng + phụ thu (VNĐ)
+  paidAmount   Int           @default(0) // Tổng tiền đã thanh toán (VNĐ)
+  source       BookingSource @default(DIRECT)
+  status       BookingStatus @default(CONFIRMED)
+  externalId   String?       @unique // Lưu UID / Mã đơn từ OTA
+  notes        String?
+  extraCharges ExtraCharge[]
+  payments     Payment[]
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @db.Timestamptz(3)
+
+  @@index([roomId, checkIn, checkOut])
+  @@index([guestId])
+  @@index([status])
+  @@index([source])
+  @@map("bookings")
+}
+
+model ExtraCharge {
+  id         String   @id @default(cuid())
+  bookingId  String
+  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  itemName   String // VD: Nước suối, Giặt ủi, Thuê xe
+  quantity   Int      @default(1)
+  unitPrice  Int // Đơn giá (VNĐ)
+  totalPrice Int // Thành tiền = quantity * unitPrice (VNĐ)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([bookingId])
+  @@map("extra_charges")
+}
+
+model Payment {
+  id        String        @id @default(cuid())
+  bookingId String
+  booking   Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  amount    Int // Số tiền thanh toán (VNĐ)
+  method    PaymentMethod @default(CASH)
+  paidAt    DateTime      @default(now()) @db.Timestamptz(3)
+  note      String?
+
+  @@index([bookingId])
+  @@index([paidAt])
+  @@map("payments")
+}
+
+model SyncLog {
+  id       String     @id @default(cuid())
+  roomId   String?
+  room     Room?      @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  source   String
+  status   SyncStatus
+  message  String
+  syncedAt DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@index([roomId])
+  @@index([status])
+  @@index([syncedAt])
+  @@map("sync_logs")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String
+  role      UserRole @default(RECEPTIONIST)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  @@map("users")
+}

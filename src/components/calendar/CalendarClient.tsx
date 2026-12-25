@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  BarChart3,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -27,6 +28,7 @@ import { APP_TIMEZONE, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { QuickBookingModal } from "@/components/calendar/QuickBookingModal";
 import { BookingDetailDrawer } from "@/components/calendar/BookingDetailDrawer";
+import { RoomAvailabilitySummary } from "@/components/calendar/RoomAvailabilitySummary";
 import { OverbookingAlertBell } from "@/components/ota/OverbookingAlertBell";
 import { AppShell } from "@/components/layout/AppShell";
 import { UserSessionBar } from "@/components/auth/UserSessionBar";
@@ -67,6 +69,9 @@ export function CalendarClient() {
   const [data, setData] = useState<CalendarResponseDTO | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Tab hiển thị chính: Sơ đồ lịch phòng hoặc Thống kê phòng trống
+  const [activeTab, setActiveTab] = useState<"timeline" | "availability">("timeline");
 
   // State modal / drawer & OTA sync
   const [createOpen, setCreateOpen] = useState(false);
@@ -251,6 +256,44 @@ export function CalendarClient() {
             </button>
           </div>
         )}
+        {/* Thanh chuyển tab: Sơ đồ lịch phòng / Thống kê phòng trống */}
+        <div className="flex border-b print:hidden" role="tablist" aria-label="Chế độ xem lịch phòng">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "timeline"}
+            onClick={() => setActiveTab("timeline")}
+            className={cn(
+              "inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
+              activeTab === "timeline"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <CalendarDays className="h-4 w-4" />
+            Sơ đồ lịch phòng
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "availability"}
+            onClick={() => setActiveTab("availability")}
+            className={cn(
+              "inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
+              activeTab === "availability"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <BarChart3 className="h-4 w-4" />
+            Thống kê phòng trống
+          </button>
+        </div>
+
+        {activeTab === "availability" ? (
+          <RoomAvailabilitySummary refreshTrigger={data} />
+        ) : (
+        <>
         {/* Thanh công cụ lọc & chuyển ngày */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3 shadow-sm print:hidden">
           <div className="flex flex-wrap items-center gap-2">
@@ -569,6 +612,8 @@ export function CalendarClient() {
             </div>
           )}
         </section>
+        </>
+        )}
       </main>
 
       {/* Modal tạo đơn đặt phòng nhanh */}

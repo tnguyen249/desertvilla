@@ -25,6 +25,16 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       );
     }
 
+const USER_PUBLIC_SELECT = {
+  id: true,
+  email: true,
+  name: true,
+  role: true,
+  isActive: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
     const updated = await prisma.user.update({
       where: { id },
       data: {
@@ -34,6 +44,7 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
           ? { isActive: parsed.data.isActive }
           : {}),
       },
+      select: USER_PUBLIC_SELECT,
     });
 
     await writeAuditLog({

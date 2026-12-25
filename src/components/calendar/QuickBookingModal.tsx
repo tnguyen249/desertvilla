@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Loader2, X } from "lucide-react";
 import type { BookingSource, PaymentMethod } from "@prisma/client";
 import type { BookingDTO, RoomDTO } from "@/types/calendar";
 import {
@@ -9,6 +9,7 @@ import {
   PAYMENT_METHOD_LABELS,
 } from "@/lib/constants";
 import { formatCurrency } from "@/lib/format";
+import { DateRangePickerCalendar } from "@/components/calendar/DateRangePickerCalendar";
 
 interface QuickBookingModalProps {
   open: boolean;
@@ -63,6 +64,10 @@ export function QuickBookingModal({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [availableRooms, setAvailableRooms] = useState<RoomDTO[]>([]);
+  const [occupiedCount, setOccupiedCount] = useState(0);
+  const [totalRoomsCount, setTotalRoomsCount] = useState(rooms.length);
+  const [checkingRooms, setCheckingRooms] = useState(false);
   const [guestSuggestions, setGuestSuggestions] = useState<
     Array<{
       id: string;
@@ -110,20 +115,89 @@ export function QuickBookingModal({
     setInitialPaymentMethod("CASH");
     setNotes("");
     setError(null);
+    setAvailableRooms(rooms);
+    setOccupiedCount(0);
+    setTotalRoomsCount(rooms.length);
     setGuestSuggestions([]);
     setShowSuggestions(false);
   }, [open, initialRoomId, initialCheckInDate, rooms]);
-
-  const handleRoomChange = (nextRoomId: string) => {
-    setRoomId(nextRoomId);
-    const room = rooms.find((r) => r.id === nextRoomId);
-    if (room) setRoomPrice(room.roomType.basePrice);
-  };
 
   const nights = useMemo(
     () => diffNights(checkInDate, checkOutDate),
     [checkInDate, checkOutDate]
   );
+
+  // Tự động tải chỉ những phòng đang trống theo khoảng ngày nhân viên đã chọn
+  useEffect(() => {
+    if (!open) return;
+    if (nights <= 0) {
+      setAvailableRooms([]);
+      setOccupiedCount(0);
+      setRoomId("");
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+
+    const loadAvailableRooms = async () => {
+      setCheckingRooms(true);
+      try {
+        const qs = new URLSearchParams({
+          checkIn: checkInDate,
+          checkOut: checkOutDate,
+        });
+        const res = await fetch(`/api/rooms/available?${qs.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          rooms: RoomDTO[];
+          totalRooms: number;
+          occupiedCount: number;
+        };
+        if (cancelled) return;
+
+        const nextRooms = data.rooms ?? [];
+        setAvailableRooms(nextRooms);
+        setTotalRoomsCount(data.totalRooms ?? rooms.length);
+        setOccupiedCount(data.occupiedCount ?? 0);
+
+        setRoomId((currentId) => {
+          const stillAvailable = nextRooms.find((r) => r.id === currentId);
+          if (stillAvailable) return currentId;
+
+          const preferred = nextRooms.find((r) => r.id === initialRoomId);
+          const fallback = preferred ?? nextRooms[0] ?? null;
+          if (fallback) {
+            setRoomPrice(fallback.roomType.basePrice);
+            return fallback.id;
+          }
+          return "";
+        });
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setError("Không thể kiểm tra phòng trống. Vui lòng thử lại.");
+        }
+      } finally {
+        if (!cancelled) setCheckingRooms(false);
+      }
+    };
+
+    loadAvailableRooms();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [open, checkInDate, checkOutDate, nights, initialRoomId, rooms.length]);
+
+  const handleRoomChange = (nextRoomId: string) => {
+    setRoomId(nextRoomId);
+    const room = availableRooms.find((r) => r.id === nextRoomId);
+    if (room) setRoomPrice(room.roomType.basePrice);
+  };
+
   const estimatedTotal = nights > 0 ? nights * roomPrice : 0;
 
   if (!open) return null;
@@ -206,21 +280,61 @@ export function QuickBookingModal({
             </div>
           )}
 
+          <div className="space-y-1.5">
+            <label className="text-sm font-medium">
+              1. Chọn ngày nhận &amp; trả phòng trên lịch
+            </label>
+            <DateRangePickerCalendar
+              checkInDate={checkInDate}
+              checkOutDate={checkOutDate}
+              onChange={(nextIn, nextOut) => {
+                setCheckInDate(nextIn);
+                setCheckOutDate(nextOut);
+                setError(null);
+              }}
+            />
+          </div>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Phòng</label>
-              <select
-                value={roomId}
-                onChange={(e) => handleRoomChange(e.target.value)}
-                required
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                {rooms.map((room) => (
-                  <option key={room.id} value={room.id}>
-                    {room.roomNumber} — {room.roomType.name} ({room.zone})
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <label className="text-sm font-medium">
+                  2. Chọn phòng trống
+                </label>
+                {nights > 0 && !checkingRooms && (
+                  <span className="text-[11px] font-medium text-emerald-700">
+                    Còn {availableRooms.length}/{totalRoomsCount} phòng trống
+                    {occupiedCount > 0 ? ` (đã ẩn ${occupiedCount} phòng đã đặt)` : ""}
+                  </span>
+                )}
+              </div>
+              {nights <= 0 ? (
+                <div className="rounded-md border border-dashed bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  Vui lòng chọn ngày trả phòng để xem danh sách phòng trống.
+                </div>
+              ) : checkingRooms ? (
+                <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Đang kiểm tra phòng trống...
+                </div>
+              ) : availableRooms.length === 0 ? (
+                <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  Không còn phòng trống trong khoảng ngày này. Vui lòng chọn ngày khác.
+                </div>
+              ) : (
+                <select
+                  value={roomId}
+                  onChange={(e) => handleRoomChange(e.target.value)}
+                  required
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  {availableRooms.map((room) => (
+                    <option key={room.id} value={room.id}>
+                      {room.roomNumber} — {room.roomType.name} ({room.zone})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -236,28 +350,6 @@ export function QuickBookingModal({
                   </option>
                 ))}
               </select>
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Ngày nhận phòng</label>
-              <input
-                type="date"
-                value={checkInDate}
-                onChange={(e) => setCheckInDate(e.target.value)}
-                required
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Ngày trả phòng</label>
-              <input
-                type="date"
-                value={checkOutDate}
-                onChange={(e) => setCheckOutDate(e.target.value)}
-                required
-                className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              />
             </div>
           </div>
 
@@ -439,7 +531,7 @@ export function QuickBookingModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || checkingRooms || nights <= 0 || availableRooms.length === 0 || !roomId}
               className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
             >
               {submitting ? "Đang lưu..." : "Xác nhận đặt phòng"}

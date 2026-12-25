@@ -41,6 +41,11 @@ export function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isSupabaseConfigured = Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -53,6 +58,25 @@ export function LoginForm() {
 
     setLoading(true);
     try {
+      if (!isSupabaseConfigured) {
+        const res = await fetch("/api/auth/local-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: trimmedEmail,
+            password,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error ?? "Email hoặc mật khẩu không chính xác.");
+          return;
+        }
+        router.replace(nextPath);
+        router.refresh();
+        return;
+      }
+
       const supabase = createClient();
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email: trimmedEmail,
@@ -70,7 +94,7 @@ export function LoginForm() {
       setError(
         err instanceof Error
           ? err.message
-          : "Không thể đăng nhập. Vui lòng kiểm tra cấu hình Supabase."
+          : "Không thể đăng nhập. Vui lòng kiểm tra cấu hình xác thực."
       );
     } finally {
       setLoading(false);
@@ -79,6 +103,15 @@ export function LoginForm() {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      {!isSupabaseConfigured && !error && (
+        <div className="flex items-start gap-2 rounded-md border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs text-sky-800">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>
+            Đang chạy ở chế độ đăng nhập cục bộ (dùng tài khoản trong mục{" "}
+            <strong>Nhân viên &amp; Nhật ký</strong>).
+          </span>
+        </div>
+      )}
       {rawNext && !error && (
         <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-800">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />

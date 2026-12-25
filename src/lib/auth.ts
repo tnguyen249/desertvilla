@@ -1,6 +1,7 @@
 import { UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getLocalSessionEmail } from "@/lib/local-auth";
 
 export interface CurrentUserProfile {
   email: string;
@@ -29,6 +30,22 @@ export function normalizeUserRole(raw: unknown): UserRole | null {
 }
 
 export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null> {
+  // Chế độ chạy thử cục bộ: khi chưa cấu hình Supabase Auth, đọc phiên từ cookie cục bộ đã ký HMAC
+  if (!isAuthConfigured()) {
+    const localEmail = await getLocalSessionEmail();
+    if (!localEmail) return null;
+
+    const dbUser = await prisma.user.findFirst({
+      where: {
+        email: { equals: localEmail, mode: "insensitive" },
+        isActive: true,
+      },
+      select: { email: true, name: true, role: true },
+    });
+
+    return dbUser ?? null;
+  }
+
   const supabase = await createServerSupabaseClient();
   if (!supabase) return null;
 

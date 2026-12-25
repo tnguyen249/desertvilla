@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  Eye,
+  EyeOff,
   History,
   Lock,
   Plus,
@@ -65,6 +67,8 @@ export function UsersAuditClient() {
   // Form thêm nhân viên
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [newRole, setNewRole] = useState<UserRole>("RECEPTIONIST");
 
   const loadData = useCallback(async () => {
@@ -112,6 +116,7 @@ export function UsersAuditClient() {
         body: JSON.stringify({
           name: newName,
           email: newEmail,
+          password: newPassword,
           role: newRole,
         }),
       });
@@ -122,7 +127,14 @@ export function UsersAuditClient() {
       }
       setNewName("");
       setNewEmail("");
-      setNotice(`Đã thêm nhân viên "${json.name}" (${ROLE_LABELS[json.role as UserRole]}).`);
+      setNewPassword("");
+      setShowNewPassword(false);
+      const syncHint = json.authSynced
+        ? "Đã đồng bộ tài khoản đăng nhập Supabase Auth."
+        : "Đã lưu mật khẩu bảo mật cục bộ (cấu hình SUPABASE_SERVICE_ROLE_KEY để đồng bộ Supabase Auth).";
+      setNotice(
+        `Đã thêm nhân viên "${json.name}" (${ROLE_LABELS[json.role as UserRole]}). ${syncHint}`
+      );
       await loadData();
     } catch {
       setError("Lỗi kết nối máy chủ.");
@@ -241,7 +253,7 @@ export function UsersAuditClient() {
           <section className="space-y-4">
             <form
               onSubmit={handleCreateUser}
-              className="grid grid-cols-1 gap-2.5 rounded-xl border bg-card p-4 shadow-sm sm:grid-cols-4"
+              className="grid grid-cols-1 gap-2.5 rounded-xl border bg-card p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5"
             >
               <input
                 type="text"
@@ -259,6 +271,31 @@ export function UsersAuditClient() {
                 placeholder="Email đăng nhập"
                 className="rounded-md border bg-background px-3 py-2 text-sm"
               />
+              <div className="relative">
+                <input
+                  type={showNewPassword ? "text" : "password"}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Mật khẩu (≥ 6 ký tự)"
+                  className="w-full rounded-md border bg-background py-2 pl-3 pr-10 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((prev) => !prev)}
+                  className="absolute right-1 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                  aria-label={showNewPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  title={showNewPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                >
+                  {showNewPassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
               <select
                 value={newRole}
                 onChange={(e) => setNewRole(e.target.value as UserRole)}

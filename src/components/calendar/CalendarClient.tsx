@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { QuickBookingModal } from "@/components/calendar/QuickBookingModal";
 import { BookingDetailDrawer } from "@/components/calendar/BookingDetailDrawer";
 import { OverbookingAlertBell } from "@/components/ota/OverbookingAlertBell";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 function addDaysStr(dateStr: string, offset: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -73,7 +74,19 @@ export function CalendarClient() {
   const [selectedBooking, setSelectedBooking] = useState<BookingDTO | null>(null);
   const [syncingOta, setSyncingOta] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [deniedNotice, setDeniedNotice] = useState(false);
   const [alertRefreshKey, setAlertRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("denied") === "1") {
+      setDeniedNotice(true);
+      params.delete("denied");
+      const cleanSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}`;
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, []);
 
   const fetchCalendar = useCallback(async () => {
     setLoading(true);
@@ -216,11 +229,26 @@ export function CalendarClient() {
               <Plus className="h-4 w-4" />
               Tạo đặt phòng
             </button>
+            <UserSessionBar compact />
           </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-[1600px] space-y-4 px-4 py-4 print:p-0">
+        {deniedNotice && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 print:hidden">
+            <span>
+              Tài khoản của bạn không có quyền truy cập mục Báo cáo hoặc Cài đặt OTA (chỉ dành cho Quản lý / Quản trị viên).
+            </span>
+            <button
+              type="button"
+              onClick={() => setDeniedNotice(false)}
+              className="shrink-0 rounded px-2 py-1 text-xs font-medium hover:bg-amber-100"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
         {/* Thanh công cụ lọc & chuyển ngày */}
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-3 shadow-sm print:hidden">
           <div className="flex flex-wrap items-center gap-2">

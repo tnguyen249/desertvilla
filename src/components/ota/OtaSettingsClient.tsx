@@ -17,6 +17,7 @@ import type { SyncStatus } from "@prisma/client";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { OverbookingAlertBell } from "@/components/ota/OverbookingAlertBell";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 interface OtaRoomDTO {
   id: string;
@@ -227,6 +228,7 @@ export function OtaSettingsClient() {
               />
               {syncingAll ? "Đang đồng bộ..." : "Đồng bộ ngay"}
             </button>
+            <UserSessionBar compact />
           </div>
         </div>
       </header>

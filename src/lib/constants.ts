@@ -3,7 +3,14 @@ import type {
   BookingStatus,
   HousekeepingStatus,
   PaymentMethod,
+  UserRole,
 } from "@prisma/client";
+
+export const USER_ROLE_LABELS: Record<UserRole, string> = {
+  ADMIN: "Quản trị viên",
+  MANAGER: "Quản lý",
+  RECEPTIONIST: "Lễ tân",
+};
 
 export const HOUSEKEEPING_LABELS: Record<HousekeepingStatus, string> = {
   CLEAN: "Sẵn sàng",

@@ -16,6 +16,7 @@ import {
   HOUSEKEEPING_LABELS,
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 type FilterStatus = "ALL" | HousekeepingStatus;
 
@@ -174,6 +175,7 @@ export function HousekeepingClient() {
                 className={cn("h-4 w-4", loading && "animate-spin")}
               />
             </button>
+            <UserSessionBar compact />
           </div>
         </div>
       </header>

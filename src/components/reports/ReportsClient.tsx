@@ -14,6 +14,7 @@ import type { BookingSource } from "@prisma/client";
 import { BOOKING_SOURCE_LABELS } from "@/lib/constants";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 interface OccupancyPoint {
   dateStr: string;
@@ -171,6 +172,7 @@ export function ReportsClient() {
                 className={cn("h-4 w-4", loading && "animate-spin")}
               />
             </button>
+            <UserSessionBar compact />
           </div>
         </div>
       </header>

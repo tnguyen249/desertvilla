@@ -2,10 +2,13 @@ import { UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
-export async function getCurrentUserRole(): Promise<{
+export interface CurrentUserProfile {
   email: string;
+  name: string;
   role: UserRole;
-} | null> {
+}
+
+export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null> {
   const supabase = await createServerSupabaseClient();
   if (!supabase) return null;
 
@@ -15,9 +18,9 @@ export async function getCurrentUserRole(): Promise<{
 
   if (!user?.email) return null;
 
-  const dbUser = await prisma.user.findUnique({
-    where: { email: user.email },
-    select: { email: true, role: true },
+  const dbUser = await prisma.user.findFirst({
+    where: { email: { equals: user.email, mode: "insensitive" } },
+    select: { email: true, name: true, role: true },
   });
 
   if (dbUser) return dbUser;
@@ -27,15 +30,33 @@ export async function getCurrentUserRole(): Promise<{
     (user.user_metadata?.role as string | undefined);
   const metaRole = rawMetaRole?.trim().toUpperCase();
 
-  if (
+  const resolvedRole: UserRole =
     metaRole === UserRole.ADMIN ||
     metaRole === UserRole.MANAGER ||
     metaRole === UserRole.RECEPTIONIST
-  ) {
-    return { email: user.email, role: metaRole };
-  }
+      ? metaRole
+      : UserRole.RECEPTIONIST;
 
-  return { email: user.email, role: UserRole.RECEPTIONIST };
+  const fallbackName =
+    (user.user_metadata?.full_name as string | undefined) ??
+    (user.user_metadata?.name as string | undefined) ??
+    user.email.split("@")[0] ??
+    "Nhân viên";
+
+  return {
+    email: user.email,
+    name: fallbackName,
+    role: resolvedRole,
+  };
+}
+
+export async function getCurrentUserRole(): Promise<{
+  email: string;
+  role: UserRole;
+} | null> {
+  const profile = await getCurrentUserProfile();
+  if (!profile) return null;
+  return { email: profile.email, role: profile.role };
 }
 
 export function isManagerOrAdmin(role: UserRole | string | undefined): boolean {

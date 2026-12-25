@@ -5,6 +5,7 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   ClipboardList,
+  Download,
   Plus,
   RefreshCw,
   Trash2,
@@ -270,6 +271,13 @@ export function CashbookClient() {
                 30 ngày
               </button>
             </div>
+            <a
+              href={`/api/exports/cashbook?range=${range}`}
+              className="inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium hover:bg-muted sm:text-sm"
+            >
+              <Download className="h-4 w-4" />
+              <span className="hidden sm:inline">Xuất Excel/CSV</span>
+            </a>
             <button
               type="button"
               onClick={loadData}

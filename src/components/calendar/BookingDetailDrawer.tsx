@@ -32,6 +32,7 @@ import {
   formatDate,
   formatDateTime,
 } from "@/lib/format";
+import { buildVietQrUrl, getVietQrConfig } from "@/lib/vietqr";
 import { cn } from "@/lib/utils";
 
 interface BookingDetailDrawerProps {
@@ -139,6 +140,14 @@ export function BookingDetailDrawer({
   );
   const roomSubtotal = Math.max(0, booking.totalAmount - extraTotal);
   const remainingAmount = Math.max(0, booking.totalAmount - booking.paidAmount);
+  const vietQrCfg = getVietQrConfig();
+  const vietQrUrl =
+    remainingAmount > 0
+      ? buildVietQrUrl({
+          amount: remainingAmount,
+          bookingCode: booking.bookingCode,
+        })
+      : null;
 
   const patchBooking = async (
     payload: Record<string, unknown>,
@@ -1125,6 +1134,54 @@ export function BookingDetailDrawer({
                 Ghi nhận thu tiền
               </button>
             </form>
+
+            {/* Khối mã VietQR chuyển khoản nhanh (hiển thị cả trên bản in hóa đơn) */}
+            {remainingAmount > 0 && (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5 text-center sm:text-left">
+                <div className="flex flex-col items-center gap-3 sm:flex-row">
+                  {vietQrUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={vietQrUrl}
+                      alt={`Mã VietQR thanh toán ${booking.bookingCode}`}
+                      className="h-36 w-36 rounded-md border bg-white p-1"
+                    />
+                  ) : (
+                    <div className="flex h-28 w-28 shrink-0 items-center justify-center rounded-md border border-dashed border-blue-300 bg-white px-2 text-center text-[11px] text-muted-foreground">
+                      Chưa cấu hình tài khoản VietQR
+                    </div>
+                  )}
+                  <div className="space-y-1 text-xs">
+                    <div className="text-sm font-semibold text-blue-900">
+                      Quét mã VietQR để chuyển khoản
+                    </div>
+                    <div>
+                      Số tiền cần thanh toán:{" "}
+                      <span className="font-bold text-primary">
+                        {formatCurrency(remainingAmount)}
+                      </span>
+                    </div>
+                    <div>
+                      Nội dung CK:{" "}
+                      <span className="font-mono font-semibold">
+                        DesertVilla {booking.bookingCode}
+                      </span>
+                    </div>
+                    {vietQrCfg.isConfigured ? (
+                      <div className="text-muted-foreground">
+                        STK: {vietQrCfg.accountNo} • {vietQrCfg.accountName}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-muted-foreground">
+                        Cấu hình `NEXT_PUBLIC_VIETQR_BANK_BIN` và
+                        `NEXT_PUBLIC_VIETQR_ACCOUNT_NO` trong `.env` để hiển thị
+                        mã QR tự động.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

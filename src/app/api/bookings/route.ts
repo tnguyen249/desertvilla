@@ -3,6 +3,7 @@ import { BookingStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { BookingError, createBooking } from "@/services/booking.service";
 import { createBookingSchema } from "@/lib/validations";
+import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: NextRequest) {
   try {
@@ -46,6 +47,12 @@ export async function POST(request: NextRequest) {
     }
 
     const booking = await createBooking(parsed.data);
+    await writeAuditLog({
+      action: "BOOKING_CREATE",
+      entityType: "BOOKING",
+      entityId: booking.id,
+      summary: `Tạo đơn ${booking.bookingCode} — Phòng ${booking.room.roomNumber} (${booking.guest.fullName})`,
+    });
     return NextResponse.json(booking, { status: 201 });
   } catch (error) {
     if (error instanceof BookingError) {

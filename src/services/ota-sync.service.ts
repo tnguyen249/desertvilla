@@ -443,25 +443,34 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
 }
 
 /**
- * Đồng bộ iCal cho toàn bộ phòng đã cấu hình icalImportUrl.
+ * Đồng bộ iCal cho toàn bộ phòng đã cấu hình (cả icalImportUrl cũ lẫn nhiều kênh RoomIcalFeed mới).
  */
 export async function syncAllRoomsIcal() {
   const rooms = await prisma.room.findMany({
-    where: {
-      icalImportUrl: { not: null },
+    include: {
+      roomType: true,
+      icalFeeds: { where: { isActive: true } },
     },
-    select: { id: true, roomNumber: true, icalImportUrl: true },
     orderBy: { roomNumber: "asc" },
   });
 
   const configuredRooms = rooms.filter(
-    (r) => r.icalImportUrl && r.icalImportUrl.trim() !== ""
+    (r) =>
+      (r.icalImportUrl && r.icalImportUrl.trim() !== "") ||
+      r.icalFeeds.length > 0
   );
 
   const results: RoomSyncResult[] = [];
   for (const room of configuredRooms) {
-    const res = await syncRoomIcal(room.id);
-    results.push(res);
+    if (room.icalImportUrl && room.icalImportUrl.trim() !== "") {
+      const res = await syncRoomIcal(room.id);
+      results.push(res);
+    }
+
+    for (const feed of room.icalFeeds) {
+      const feedResult = await syncRoomIcalFeed(room, feed);
+      results.push(feedResult);
+    }
   }
 
   const summary = results.reduce(
@@ -477,6 +486,190 @@ export async function syncAllRoomsIcal() {
   );
 
   return { summary, results };
+}
+
+async function syncRoomIcalFeed(
+  room: {
+    id: string;
+    roomNumber: string;
+    roomType: { basePrice: number; maxGuests: number };
+  },
+  feed: {
+    id: string;
+    channel: "BOOKING_COM" | "AGODA" | "AIRBNB" | "OTHER";
+    label: string | null;
+    url: string;
+  }
+): Promise<RoomSyncResult> {
+  const result: RoomSyncResult = {
+    roomId: room.id,
+    roomNumber: room.roomNumber,
+    created: 0,
+    updated: 0,
+    cancelled: 0,
+    alerts: 0,
+  };
+
+  const sourceTag = `${feed.channel}_ICAL`;
+  const bookingSource: BookingSource =
+    feed.channel === "AGODA" ? BookingSource.AGODA : BookingSource.BOOKING_COM;
+
+  try {
+    const safeCheck = validateSafeIcalUrl(feed.url.trim());
+    if (!safeCheck.ok) {
+      throw new Error(safeCheck.message ?? "Liên kết iCal không an toàn (chặn SSRF).");
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const response = await fetch(feed.url.trim(), {
+      cache: "no-store",
+      redirect: "error",
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status} khi tải file .ics`);
+    }
+
+    const icsText = await response.text();
+    const parsed = ical.parseICS(icsText);
+
+    const activeEvents: Array<{
+      uid: string;
+      startStr: string;
+      endStr: string;
+      summary: string;
+    }> = [];
+
+    for (const entry of Object.values(parsed)) {
+      if (!entry || entry.type !== "VEVENT") continue;
+      const ev = entry as VEvent;
+      if (!ev.uid) continue;
+      const startStr = extractIcalDateString(ev.start);
+      const endStr = extractIcalDateString(ev.end);
+      if (!startStr || !endStr || startStr >= endStr) continue;
+      activeEvents.push({
+        uid: `${feed.channel}:${String(ev.uid).trim()}`,
+        startStr,
+        endStr,
+        summary: typeof ev.summary === "string" ? ev.summary.trim() : "",
+      });
+    }
+
+    const guestLabel =
+      feed.channel === "AGODA"
+        ? "Khách Agoda"
+        : feed.channel === "AIRBNB"
+          ? "Khách Airbnb"
+          : DEFAULT_OTA_GUEST_NAME;
+
+    let defaultGuest = await prisma.guest.findFirst({
+      where: { fullName: guestLabel },
+      select: { id: true },
+    });
+    if (!defaultGuest) {
+      defaultGuest = await prisma.guest.create({
+        data: { fullName: guestLabel, nationality: "Chưa rõ" },
+        select: { id: true },
+      });
+    }
+
+    for (const ev of activeEvents) {
+      const checkIn = toCheckInDateTime(ev.startStr);
+      const checkOut = toCheckOutDateTime(ev.endStr);
+
+      const existing = await prisma.booking.findUnique({
+        where: { externalId: ev.uid },
+      });
+      if (existing) continue;
+
+      const outcome = await prisma.$transaction(async (tx) => {
+        const conflict = await tx.booking.findFirst({
+          where: {
+            roomId: room.id,
+            status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
+            checkIn: { lt: checkOut },
+            checkOut: { gt: checkIn },
+          },
+          include: { guest: { select: { fullName: true } } },
+        });
+        if (conflict) {
+          await tx.syncLog.create({
+            data: {
+              roomId: room.id,
+              source: sourceTag,
+              status: SyncStatus.OVERBOOKING_ALERT,
+              message: `Cảnh báo đặt trùng (${feed.channel}) phòng ${room.roomNumber} (${formatDate(checkIn)} → ${formatDate(checkOut)}) với đơn ${conflict.bookingCode}.`,
+            },
+          });
+          return "ALERT" as const;
+        }
+        const nights = calculateNights(checkIn, checkOut);
+        await tx.booking.create({
+          data: {
+            bookingCode: generateOtaBookingCode("OTA"),
+            roomId: room.id,
+            guestId: defaultGuest.id,
+            checkIn,
+            checkOut,
+            adults: Math.min(2, room.roomType.maxGuests),
+            children: 0,
+            roomPrice: room.roomType.basePrice,
+            totalAmount: nights * room.roomType.basePrice,
+            paidAmount: 0,
+            source: bookingSource,
+            status: BookingStatus.CONFIRMED,
+            externalId: ev.uid,
+            notes: `Đồng bộ tự động từ ${feed.channel}${feed.label ? ` (${feed.label})` : ""}`,
+          },
+        });
+        return "CREATED" as const;
+      });
+
+      if (outcome === "ALERT") result.alerts += 1;
+      else result.created += 1;
+    }
+
+    const finalStatus =
+      result.alerts > 0 ? SyncStatus.OVERBOOKING_ALERT : SyncStatus.SUCCESS;
+
+    await Promise.all([
+      prisma.roomIcalFeed.update({
+        where: { id: feed.id },
+        data: { lastSyncedAt: new Date(), lastStatus: finalStatus },
+      }),
+      prisma.syncLog.create({
+        data: {
+          roomId: room.id,
+          source: sourceTag,
+          status: finalStatus,
+          message: `Đồng bộ ${feed.channel} phòng ${room.roomNumber}: tạo mới ${result.created}, cảnh báo trùng ${result.alerts}.`,
+        },
+      }),
+    ]);
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : "Lỗi không xác định khi đồng bộ iCal";
+    result.error = msg;
+    await Promise.all([
+      prisma.roomIcalFeed.update({
+        where: { id: feed.id },
+        data: { lastSyncedAt: new Date(), lastStatus: SyncStatus.ERROR },
+      }),
+      prisma.syncLog.create({
+        data: {
+          roomId: room.id,
+          source: sourceTag,
+          status: SyncStatus.ERROR,
+          message: `Lỗi đồng bộ ${feed.channel} phòng ${room.roomNumber}: ${msg}`,
+        },
+      }),
+    ]);
+  }
+
+  return result;
 }
 
 /**

@@ -14,12 +14,16 @@ const PRIVILEGED_PAGE_PREFIXES = [
   "/reports",
   "/settings/ota",
   "/settings/rooms",
+  "/settings/users",
 ];
 const PRIVILEGED_API_PREFIXES = [
   "/api/reports",
   "/api/ota/rooms",
+  "/api/ota/feeds",
   "/api/ota/sync",
   "/api/room-types",
+  "/api/users",
+  "/api/audit-logs",
 ];
 
 // Các route yêu cầu đăng nhập (ADMIN, MANAGER, RECEPTIONIST)
@@ -31,6 +35,7 @@ const PROTECTED_PAGE_PREFIXES = [
   "/reports",
   "/settings/ota",
   "/settings/rooms",
+  "/settings/users",
 ];
 
 function startsWithAny(pathname: string, prefixes: string[]): boolean {

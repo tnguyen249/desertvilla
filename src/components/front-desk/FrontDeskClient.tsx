@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ClipboardCheck,
+  Download,
   LogIn,
   LogOut,
   RefreshCw,
@@ -121,6 +122,14 @@ export function FrontDeskClient() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <a
+              href="/api/exports/guests-stay"
+              className="inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium hover:bg-muted sm:text-sm"
+              title="Xuất bảng kê lưu trú phục vụ khai báo tạm trú"
+            >
+              <Download className="h-4 w-4" />
+              <span className="hidden sm:inline">Bảng kê lưu trú</span>
+            </a>
             <OverbookingAlertBell />
             <button
               type="button"

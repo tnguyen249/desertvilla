@@ -11,6 +11,7 @@ import {
   isAuthConfigured,
   isManagerOrAdmin,
 } from "@/lib/auth";
+import { writeAuditLog } from "@/lib/audit";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -53,6 +54,12 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
 
     const updated = await updateBooking(id, parsed.data);
+    await writeAuditLog({
+      action: "BOOKING_UPDATE",
+      entityType: "BOOKING",
+      entityId: updated.id,
+      summary: `Cập nhật đơn ${updated.bookingCode} — Phòng ${updated.room.roomNumber} (${updated.status})`,
+    });
     return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof BookingError) {
@@ -92,6 +99,12 @@ export async function DELETE(_request: NextRequest, { params }: RouteParams) {
 
     const { id } = await params;
     await deleteBooking(id);
+    await writeAuditLog({
+      action: "BOOKING_DELETE",
+      entityType: "BOOKING",
+      entityId: id,
+      summary: `Xóa vĩnh viễn đơn đặt phòng ID: ${id}`,
+    });
     return NextResponse.json({ message: "Đã xóa đơn đặt phòng." });
   } catch (error) {
     if (error instanceof BookingError) {

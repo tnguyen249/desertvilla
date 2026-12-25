@@ -59,6 +59,15 @@ enum SyncStatus {
   @@schema("desertvilla")
 }
 
+enum IcalChannel {
+  BOOKING_COM // Booking.com
+  AGODA // Agoda
+  AIRBNB // Airbnb
+  OTHER // Kênh khác
+
+  @@schema("desertvilla")
+}
+
 enum UserRole {
   ADMIN // Quản trị viên
   MANAGER // Quản lý
@@ -103,6 +112,7 @@ model Room {
   maintenanceNote    String? // Lý do bảo trì / ghi chú buồng phòng
   icalImportUrl      String?
   icalExportToken    String             @unique @default(cuid())
+  icalFeeds          RoomIcalFeed[]
   bookings           Booking[]
   syncLogs           SyncLog[]
   createdAt          DateTime           @default(now()) @db.Timestamptz(3)
@@ -256,9 +266,46 @@ model User {
   email     String   @unique
   name      String
   role      UserRole @default(RECEPTIONIST)
+  isActive  Boolean  @default(true)
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("users")
+  @@schema("desertvilla")
+}
+
+model RoomIcalFeed {
+  id           String      @id @default(cuid())
+  roomId       String
+  room         Room        @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  channel      IcalChannel @default(BOOKING_COM)
+  label        String?
+  url          String
+  isActive     Boolean     @default(true)
+  lastSyncedAt DateTime?   @db.Timestamptz(3)
+  lastStatus   SyncStatus?
+  createdAt    DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @db.Timestamptz(3)
+
+  @@index([roomId])
+  @@index([isActive])
+  @@map("room_ical_feeds")
+  @@schema("desertvilla")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorEmail String
+  action     String // VD: BOOKING_CREATE, BOOKING_UPDATE, BOOKING_DELETE, PAYMENT_ADD, CASH_CREATE
+  entityType String // VD: BOOKING, PAYMENT, EXTRA_CHARGE, CASH_TRANSACTION, USER, ROOM
+  entityId   String?
+  summary    String
+  metadata   Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([entityType])
+  @@index([actorEmail])
+  @@index([createdAt])
+  @@map("audit_logs")
   @@schema("desertvilla")
 }

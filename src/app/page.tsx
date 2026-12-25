@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ClipboardCheck,
   Settings,
+  ShieldCheck,
   Sparkles,
   Wallet,
 } from "lucide-react";
@@ -58,8 +59,15 @@ const modules = [
     href: "/settings/ota",
     title: "Cài đặt đồng bộ OTA",
     description:
-      "Liên kết iCal 2 chiều với Booking.com (chống SSRF), nhật ký đồng bộ và cảnh báo đặt trùng.",
+      "Liên kết iCal 2 chiều đa kênh (Booking.com, Agoda, Airbnb), chống SSRF và cảnh báo đặt trùng.",
     icon: Settings,
+  },
+  {
+    href: "/settings/users",
+    title: "Nhân viên & Nhật ký",
+    description:
+      "Quản lý tài khoản, phân quyền vai trò và theo dõi nhật ký thao tác hệ thống.",
+    icon: ShieldCheck,
   },
 ];
 

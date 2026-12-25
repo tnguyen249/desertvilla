@@ -9,6 +9,7 @@ import {
   ClipboardCheck,
   Home,
   Settings,
+  ShieldCheck,
   Sparkles,
   Wallet,
 } from "lucide-react";
@@ -46,6 +47,12 @@ const NAV_ITEMS = [
     href: "/settings/ota",
     label: "Đồng bộ OTA",
     icon: Settings,
+    mobilePrimary: false,
+  },
+  {
+    href: "/settings/users",
+    label: "Nhân viên & Log",
+    icon: ShieldCheck,
     mobilePrimary: false,
   },
 ];

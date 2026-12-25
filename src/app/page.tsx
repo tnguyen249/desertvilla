@@ -2,16 +2,26 @@ import Link from "next/link";
 import {
   ArrowRight,
   BarChart3,
+  BedDouble,
   CalendarDays,
+  ClipboardCheck,
   LogIn,
   Settings,
   Sparkles,
+  Wallet,
 } from "lucide-react";
 
 const modules = [
   {
+    href: "/front-desk",
+    title: "Lễ tân trong ngày",
+    description:
+      "Danh sách khách đến hôm nay, khách đi hôm nay, khách đang lưu trú và ô tìm kiếm nhanh.",
+    icon: ClipboardCheck,
+  },
+  {
     href: "/calendar",
-    title: "Lịch phòng (Lễ tân)",
+    title: "Lịch phòng (Sơ đồ)",
     description:
       "Quản lý 20 phòng theo dòng thời gian, tạo đơn nhanh, nhận/trả phòng và thu tiền.",
     icon: CalendarDays,
@@ -20,21 +30,35 @@ const modules = [
     href: "/housekeeping",
     title: "Buồng phòng",
     description:
-      "Giao diện tối ưu cho điện thoại giúp xem phòng chưa dọn và bấm 1 nút chuyển sang Sẵn sàng.",
+      "Ưu tiên phòng chưa dọn & khách sắp đến 14:00, ghi chú lý do bảo trì trên điện thoại.",
     icon: Sparkles,
+  },
+  {
+    href: "/cashbook",
+    title: "Thu – Chi & Chốt ca",
+    description:
+      "Sổ quỹ thu/chi vận hành, tính dòng tiền ròng và biên bản bàn giao ca lễ tân.",
+    icon: Wallet,
   },
   {
     href: "/reports",
     title: "Báo cáo doanh thu",
     description:
-      "Biểu đồ công suất phòng, so sánh nguồn Trực tiếp vs Booking.com và dự báo 7 ngày tới.",
+      "Tách rõ doanh thu theo đêm trong kỳ và thực thu theo ngày thanh toán, dự báo 7 ngày tới.",
     icon: BarChart3,
+  },
+  {
+    href: "/settings/rooms",
+    title: "Quản lý Phòng & Giá",
+    description:
+      "Thêm/sửa phòng, hạng phòng và cấu hình bảng giá ngày thường / cuối tuần.",
+    icon: BedDouble,
   },
   {
     href: "/settings/ota",
     title: "Cài đặt đồng bộ OTA",
     description:
-      "Liên kết iCal 2 chiều với Booking.com, xem nhật ký đồng bộ và cảnh báo đặt trùng.",
+      "Liên kết iCal 2 chiều với Booking.com (chống SSRF), nhật ký đồng bộ và cảnh báo đặt trùng.",
     icon: Settings,
   },
 ];
@@ -65,7 +89,7 @@ export default function HomePage() {
           </Link>
         </header>
 
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {modules.map((item) => {
             const Icon = item.icon;
             return (

@@ -6,6 +6,11 @@ import {
   updateBooking,
 } from "@/services/booking.service";
 import { updateBookingSchema } from "@/lib/validations";
+import {
+  getCurrentUserRole,
+  isAuthConfigured,
+  isManagerOrAdmin,
+} from "@/lib/auth";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -66,6 +71,25 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
 
 export async function DELETE(_request: NextRequest, { params }: RouteParams) {
   try {
+    if (isAuthConfigured()) {
+      const currentUser = await getCurrentUserRole();
+      if (!currentUser) {
+        return NextResponse.json(
+          { error: "Vui lòng đăng nhập để thực hiện thao tác này." },
+          { status: 401 }
+        );
+      }
+      if (!isManagerOrAdmin(currentUser.role)) {
+        return NextResponse.json(
+          {
+            error:
+              "Lễ tân không được xóa vĩnh viễn đơn đặt phòng. Vui lòng dùng chức năng Hủy phòng.",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const { id } = await params;
     await deleteBooking(id);
     return NextResponse.json({ message: "Đã xóa đơn đặt phòng." });

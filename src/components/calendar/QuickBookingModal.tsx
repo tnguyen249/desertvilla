@@ -63,6 +63,34 @@ export function QuickBookingModal({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [guestSuggestions, setGuestSuggestions] = useState<
+    Array<{
+      id: string;
+      fullName: string;
+      phone: string | null;
+      idNumber: string | null;
+      _count: { bookings: number };
+    }>
+  >([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+
+  const handleGuestLookup = async (query: string) => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setGuestSuggestions([]);
+      setShowSuggestions(false);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/guests?q=${encodeURIComponent(trimmed)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setGuestSuggestions(data.guests ?? []);
+      setShowSuggestions((data.guests ?? []).length > 0);
+    } catch {
+      // Bỏ qua lỗi mạng khi gợi ý nhanh
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -82,6 +110,8 @@ export function QuickBookingModal({
     setInitialPaymentMethod("CASH");
     setNotes("");
     setError(null);
+    setGuestSuggestions([]);
+    setShowSuggestions(false);
   }, [open, initialRoomId, initialCheckInDate, rooms]);
 
   const handleRoomChange = (nextRoomId: string) => {
@@ -232,18 +262,57 @@ export function QuickBookingModal({
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1 sm:col-span-2">
+            <div className="relative space-y-1 sm:col-span-2">
               <label className="text-sm font-medium">
                 Họ tên khách lưu trú <span className="text-rose-500">*</span>
               </label>
               <input
                 type="text"
                 value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                placeholder="VD: Nguyễn Văn An"
+                onChange={(e) => {
+                  setGuestName(e.target.value);
+                  handleGuestLookup(e.target.value);
+                }}
+                onFocus={() => {
+                  if (guestSuggestions.length > 0) setShowSuggestions(true);
+                }}
+                onBlur={() => {
+                  setTimeout(() => setShowSuggestions(false), 180);
+                }}
+                placeholder="VD: Nguyễn Văn An (gõ tên/SĐT để tìm khách quen)"
                 required
                 className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               />
+              {showSuggestions && guestSuggestions.length > 0 && (
+                <div className="absolute left-0 right-0 z-20 mt-1 max-h-48 overflow-y-auto rounded-md border bg-card shadow-lg">
+                  {guestSuggestions.map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onMouseDown={() => {
+                        setGuestName(g.fullName);
+                        setGuestPhone(g.phone ?? "");
+                        setGuestIdNumber(g.idNumber ?? "");
+                        setShowSuggestions(false);
+                      }}
+                      className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-muted"
+                    >
+                      <div>
+                        <div className="font-semibold text-foreground">
+                          {g.fullName}
+                        </div>
+                        <div className="text-muted-foreground">
+                          {g.phone ?? "Chưa có SĐT"}
+                          {g.idNumber ? ` • CCCD: ${g.idNumber}` : ""}
+                        </div>
+                      </div>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                        Khách quen ({g._count.bookings} đơn)
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -251,7 +320,10 @@ export function QuickBookingModal({
               <input
                 type="tel"
                 value={guestPhone}
-                onChange={(e) => setGuestPhone(e.target.value)}
+                onChange={(e) => {
+                  setGuestPhone(e.target.value);
+                  handleGuestLookup(e.target.value);
+                }}
                 placeholder="VD: 0905123456"
                 className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               />

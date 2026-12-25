@@ -9,6 +9,7 @@ export interface RoomTypeDTO {
   id: string;
   name: string;
   basePrice: number;
+  weekendPrice: number | null;
   maxGuests: number;
   description: string | null;
 }
@@ -20,6 +21,11 @@ export interface RoomDTO {
   roomTypeId: string;
   roomType: RoomTypeDTO;
   housekeepingStatus: HousekeepingStatus;
+  maintenanceNote?: string | null;
+  hasArrivalToday?: boolean;
+  arrivalGuestName?: string | null;
+  isInHouse?: boolean;
+  inHouseGuestName?: string | null;
 }
 
 export interface GuestDTO {

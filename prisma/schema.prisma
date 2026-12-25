@@ -54,19 +54,25 @@ enum UserRole {
   RECEPTIONIST // Lễ tân
 }
 
+enum CashDirection {
+  INCOME // Thu
+  EXPENSE // Chi
+}
+
 // ==========================================
 // MODELS
 // ==========================================
 
 model RoomType {
-  id          String   @id @default(cuid())
-  name        String   @unique
-  basePrice   Int // Giá cơ bản / đêm (VNĐ, số nguyên)
-  maxGuests   Int
-  description String?
-  rooms       Room[]
-  createdAt   DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  id           String   @id @default(cuid())
+  name         String   @unique
+  basePrice    Int // Giá ngày thường / đêm (VNĐ, số nguyên)
+  weekendPrice Int? // Giá cuối tuần (T6-T7-CN) / đêm (VNĐ, tùy chọn)
+  maxGuests    Int
+  description  String?
+  rooms        Room[]
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
 
   @@map("room_types")
 }
@@ -78,6 +84,7 @@ model Room {
   roomTypeId         String
   roomType           RoomType           @relation(fields: [roomTypeId], references: [id], onDelete: Restrict)
   housekeepingStatus HousekeepingStatus @default(CLEAN)
+  maintenanceNote    String? // Lý do bảo trì / ghi chú buồng phòng
   icalImportUrl      String?
   icalExportToken    String             @unique @default(cuid())
   bookings           Booking[]
@@ -167,18 +174,57 @@ model Payment {
 }
 
 model SyncLog {
-  id       String     @id @default(cuid())
-  roomId   String?
-  room     Room?      @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  source   String
-  status   SyncStatus
-  message  String
-  syncedAt DateTime   @default(now()) @db.Timestamptz(3)
+  id         String     @id @default(cuid())
+  roomId     String?
+  room       Room?      @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  source     String
+  status     SyncStatus
+  message    String
+  syncedAt   DateTime   @default(now()) @db.Timestamptz(3)
+  resolvedAt DateTime?  @db.Timestamptz(3)
+  resolvedBy String?
 
   @@index([roomId])
   @@index([status])
   @@index([syncedAt])
+  @@index([resolvedAt])
   @@map("sync_logs")
+}
+
+model CashTransaction {
+  id         String        @id @default(cuid())
+  direction  CashDirection
+  category   String // VD: Thu dịch vụ lẻ, Điện nước, Giặt ủi, Lương nhân viên
+  amount     Int // Số tiền (VNĐ, số nguyên dương)
+  method     PaymentMethod @default(CASH)
+  note       String?
+  occurredAt DateTime      @default(now()) @db.Timestamptz(3)
+  createdBy  String?
+  createdAt  DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@index([direction])
+  @@index([occurredAt])
+  @@map("cash_transactions")
+}
+
+model ShiftHandover {
+  id                String   @id @default(cuid())
+  shiftName         String // VD: Ca sáng, Ca chiều, Ca đêm
+  staffName         String
+  openedAt          DateTime @db.Timestamptz(3)
+  closedAt          DateTime @default(now()) @db.Timestamptz(3)
+  cashTotal         Int      @default(0) // Tổng thu tiền mặt trong ca
+  bankTransferTotal Int      @default(0) // Tổng thu chuyển khoản trong ca
+  cardTotal         Int      @default(0) // Tổng thu thẻ trong ca
+  otaCollectTotal   Int      @default(0) // Tổng thu hộ OTA trong ca
+  expenseCashTotal  Int      @default(0) // Tổng chi tiền mặt trong ca
+  openingCash       Int      @default(0) // Tiền mặt đầu ca
+  closingCash       Int      @default(0) // Tiền mặt thực tế bàn giao
+  note              String?
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([closedAt])
+  @@map("shift_handovers")
 }
 
 model User {

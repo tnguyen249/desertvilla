@@ -17,6 +17,7 @@ import type { SyncStatus } from "@prisma/client";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { OverbookingAlertBell } from "@/components/ota/OverbookingAlertBell";
+import { AppShell } from "@/components/layout/AppShell";
 
 interface OtaRoomDTO {
   id: string;
@@ -186,7 +187,8 @@ export function OtaSettingsClient() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <AppShell>
+      <div className="min-h-screen bg-background">
       <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
@@ -415,5 +417,6 @@ export function OtaSettingsClient() {
         </section>
       </main>
     </div>
+    </AppShell>
   );
 }

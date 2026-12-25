@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { BookingSource, BookingStatus, HousekeepingStatus } from "@prisma/client";
+import {
+  BookingSource,
+  BookingStatus,
+  HousekeepingStatus,
+  PaymentMethod,
+} from "@prisma/client";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { prisma } from "@/lib/prisma";
 import { APP_TIMEZONE } from "@/lib/format";
@@ -7,6 +12,31 @@ import {
   addDaysToDateString,
   getTodayVnDateString,
 } from "@/services/booking.service";
+
+/**
+ * Đếm số đêm lưu trú của 1 đơn đặt phòng nằm trong đoạn ngày [periodStartStr, periodEndInclusiveStr]
+ */
+function countNightsInPeriod(
+  checkIn: Date,
+  checkOut: Date,
+  periodStartStr: string,
+  periodEndInclusiveStr: string
+): number {
+  const inStr = formatInTimeZone(checkIn, APP_TIMEZONE, "yyyy-MM-dd");
+  const outStr = formatInTimeZone(checkOut, APP_TIMEZONE, "yyyy-MM-dd");
+  const periodEndExclusiveStr = addDaysToDateString(periodEndInclusiveStr, 1);
+
+  const effStartStr = inStr > periodStartStr ? inStr : periodStartStr;
+  const effEndStr =
+    outStr < periodEndExclusiveStr ? outStr : periodEndExclusiveStr;
+
+  const [sy, sm, sd] = effStartStr.split("-").map(Number);
+  const [ey, em, ed] = effEndStr.split("-").map(Number);
+  const diff = Math.round(
+    (Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / (1000 * 60 * 60 * 24)
+  );
+  return Math.max(0, diff);
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -18,10 +48,11 @@ export async function GET(request: NextRequest) {
     const startStr = addDaysToDateString(todayStr, -(totalDays - 1));
     const forecastEndStr = addDaysToDateString(todayStr, 7);
 
-    const queryStart = fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
+    const periodStart = fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
+    const periodEnd = fromZonedTime(`${todayStr}T23:59:59.999`, APP_TIMEZONE);
     const queryEnd = fromZonedTime(`${forecastEndStr}T23:59:59`, APP_TIMEZONE);
 
-    const [rooms, bookings] = await Promise.all([
+    const [rooms, bookings, periodPayments] = await Promise.all([
       prisma.room.findMany({
         select: { id: true, housekeepingStatus: true },
       }),
@@ -29,17 +60,37 @@ export async function GET(request: NextRequest) {
         where: {
           status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
           checkIn: { lt: queryEnd },
-          checkOut: { gt: queryStart },
+          checkOut: { gt: periodStart },
         },
         select: {
           id: true,
           roomId: true,
           checkIn: true,
           checkOut: true,
+          roomPrice: true,
           totalAmount: true,
           paidAmount: true,
           source: true,
           status: true,
+          extraCharges: {
+            where: {
+              createdAt: { gte: periodStart, lte: periodEnd },
+            },
+            select: { totalPrice: true },
+          },
+        },
+      }),
+      // Doanh thu thực thu theo ngày thanh toán Payment.paidAt (Cash-basis)
+      prisma.payment.findMany({
+        where: {
+          paidAt: { gte: periodStart, lte: periodEnd },
+          booking: {
+            status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
+          },
+        },
+        select: {
+          amount: true,
+          method: true,
         },
       }),
     ]);
@@ -85,28 +136,54 @@ export async function GET(request: NextRequest) {
           )
         : 0;
 
-    // 2. Doanh thu theo nguồn trong khoảng đã chọn
-    const periodStart = fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
-    const periodEnd = fromZonedTime(`${todayStr}T23:59:59`, APP_TIMEZONE);
-
-    const revenueMap: Record<BookingSource, { revenue: number; count: number }> = {
-      DIRECT: { revenue: 0, count: 0 },
-      BOOKING_COM: { revenue: 0, count: 0 },
-      AGODA: { revenue: 0, count: 0 },
-      WALK_IN: { revenue: 0, count: 0 },
-      FACEBOOK: { revenue: 0, count: 0 },
+    // 2. Doanh thu phòng phân bổ theo số đêm thực tế trong kỳ + phụ thu phát sinh trong kỳ (Accrual)
+    const revenueMap: Record<BookingSource, { revenue: number; count: number; nights: number }> = {
+      DIRECT: { revenue: 0, count: 0, nights: 0 },
+      BOOKING_COM: { revenue: 0, count: 0, nights: 0 },
+      AGODA: { revenue: 0, count: 0, nights: 0 },
+      WALK_IN: { revenue: 0, count: 0, nights: 0 },
+      FACEBOOK: { revenue: 0, count: 0, nights: 0 },
     };
 
-    let totalRevenue = 0;
-    let totalCollected = 0;
+    let roomRevenue = 0;
+    let extraChargeRevenue = 0;
 
     for (const b of bookings) {
-      if (b.checkIn < periodEnd && b.checkOut > periodStart) {
-        revenueMap[b.source].revenue += b.totalAmount;
+      const nightsInPeriod = countNightsInPeriod(
+        b.checkIn,
+        b.checkOut,
+        startStr,
+        todayStr
+      );
+      const extraInPeriod = b.extraCharges.reduce(
+        (sum, c) => sum + c.totalPrice,
+        0
+      );
+
+      if (nightsInPeriod > 0 || extraInPeriod > 0) {
+        const bookingRoomRev = nightsInPeriod * b.roomPrice;
+        const bookingTotalRev = bookingRoomRev + extraInPeriod;
+        revenueMap[b.source].revenue += bookingTotalRev;
+        revenueMap[b.source].nights += nightsInPeriod;
         revenueMap[b.source].count += 1;
-        totalRevenue += b.totalAmount;
-        totalCollected += b.paidAmount;
+        roomRevenue += bookingRoomRev;
+        extraChargeRevenue += extraInPeriod;
       }
+    }
+
+    const totalRevenue = roomRevenue + extraChargeRevenue;
+
+    // 3. Doanh thu thực thu theo Payment.paidAt (Cash-basis)
+    const collectedByMethod: Record<PaymentMethod, number> = {
+      CASH: 0,
+      BANK_TRANSFER: 0,
+      CARD: 0,
+      OTA_COLLECT: 0,
+    };
+    let totalCollected = 0;
+    for (const p of periodPayments) {
+      collectedByMethod[p.method] += p.amount;
+      totalCollected += p.amount;
     }
 
     const revenueBySource = (Object.keys(revenueMap) as BookingSource[]).map(
@@ -114,6 +191,7 @@ export async function GET(request: NextRequest) {
         source,
         revenue: revenueMap[source].revenue,
         count: revenueMap[source].count,
+        nights: revenueMap[source].nights,
         share:
           totalRevenue > 0
             ? Math.round((revenueMap[source].revenue / totalRevenue) * 100)
@@ -128,7 +206,7 @@ export async function GET(request: NextRequest) {
     const otaGroupRevenue =
       revenueMap.BOOKING_COM.revenue + revenueMap.AGODA.revenue;
 
-    // 3. Bảng dự báo số phòng trống 7 ngày tới (kể từ hôm nay)
+    // 4. Bảng dự báo số phòng trống 7 ngày tới (kể từ hôm nay)
     const forecast7Days = Array.from({ length: 7 }, (_, idx) => {
       const dateStr = addDaysToDateString(todayStr, idx);
       const dayIn = fromZonedTime(`${dateStr}T14:00:00`, APP_TIMEZONE);
@@ -167,7 +245,10 @@ export async function GET(request: NextRequest) {
       sellableRoomsCount,
       averageOccupancy,
       totalRevenue,
+      roomRevenue,
+      extraChargeRevenue,
       totalCollected,
+      collectedByMethod,
       directGroupRevenue,
       otaGroupRevenue,
       occupancySeries,

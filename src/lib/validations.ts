@@ -71,6 +71,37 @@ export const updateBookingSchema = z.object({
   source: bookingSourceSchema.optional(),
   status: bookingStatusSchema.optional(),
   notes: z.string().trim().optional().nullable(),
+  guest: z
+    .object({
+      fullName: z.string().trim().min(1, "Họ tên khách không được để trống."),
+      phone: z.string().trim().optional().nullable(),
+      email: z
+        .string()
+        .trim()
+        .email("Địa chỉ email không hợp lệ.")
+        .optional()
+        .nullable()
+        .or(z.literal("")),
+      idNumber: z.string().trim().optional().nullable(),
+      nationality: z.string().trim().optional(),
+      notes: z.string().trim().optional().nullable(),
+    })
+    .optional(),
+});
+
+export const updateGuestSchema = z.object({
+  fullName: z.string().trim().min(1, "Vui lòng nhập họ tên khách lưu trú."),
+  phone: z.string().trim().optional().nullable(),
+  email: z
+    .string()
+    .trim()
+    .email("Địa chỉ email không hợp lệ.")
+    .optional()
+    .nullable()
+    .or(z.literal("")),
+  idNumber: z.string().trim().optional().nullable(),
+  nationality: z.string().trim().min(1).optional().default("Việt Nam"),
+  notes: z.string().trim().optional().nullable(),
 });
 
 export const createExtraChargeSchema = z.object({
@@ -79,8 +110,52 @@ export const createExtraChargeSchema = z.object({
   unitPrice: z.coerce.number().int().min(0, "Đơn giá không được âm."),
 });
 
+export const updateExtraChargeSchema = z.object({
+  itemName: z.string().trim().min(1, "Vui lòng nhập tên dịch vụ/phụ thu.").optional(),
+  quantity: z.coerce.number().int().min(1, "Số lượng tối thiểu là 1.").max(1000).optional(),
+  unitPrice: z.coerce.number().int().min(0, "Đơn giá không được âm.").optional(),
+});
+
 export const createPaymentSchema = z.object({
   amount: z.coerce.number().int().min(1, "Số tiền thanh toán phải lớn hơn 0."),
   method: paymentMethodSchema.default("CASH"),
+  note: z.string().trim().optional().nullable(),
+});
+
+export const updatePaymentSchema = z.object({
+  amount: z.coerce.number().int().min(1, "Số tiền thanh toán phải lớn hơn 0.").optional(),
+  method: paymentMethodSchema.optional(),
+  note: z.string().trim().optional().nullable(),
+});
+
+export const roomTypeSchema = z.object({
+  name: z.string().trim().min(1, "Vui lòng nhập tên hạng phòng."),
+  basePrice: z.coerce.number().int().min(0, "Giá ngày thường không được âm."),
+  weekendPrice: z.coerce.number().int().min(0, "Giá cuối tuần không được âm.").nullable().optional(),
+  maxGuests: z.coerce.number().int().min(1, "Số khách tối đa ít nhất là 1.").max(20),
+  description: z.string().trim().nullable().optional(),
+});
+
+export const createRoomSchema = z.object({
+  roomNumber: z.string().trim().min(1, "Vui lòng nhập số phòng."),
+  zone: z.string().trim().min(1, "Vui lòng nhập khu vực/dãy phòng."),
+  roomTypeId: z.string().min(1, "Vui lòng chọn hạng phòng."),
+});
+
+export const createCashTransactionSchema = z.object({
+  direction: z.enum(["INCOME", "EXPENSE"]),
+  category: z.string().trim().min(1, "Vui lòng nhập danh mục thu/chi."),
+  amount: z.coerce.number().int().min(1, "Số tiền phải lớn hơn 0."),
+  method: paymentMethodSchema.default("CASH"),
+  note: z.string().trim().optional().nullable(),
+  occurredAt: z.string().optional(),
+});
+
+export const createShiftHandoverSchema = z.object({
+  shiftName: z.string().trim().min(1, "Vui lòng chọn hoặc nhập tên ca."),
+  staffName: z.string().trim().min(1, "Vui lòng nhập tên nhân viên bàn giao."),
+  openedAt: z.string().min(1, "Thiếu thời điểm bắt đầu ca."),
+  openingCash: z.coerce.number().int().min(0).default(0),
+  closingCash: z.coerce.number().int().min(0).default(0),
   note: z.string().trim().optional().nullable(),
 });

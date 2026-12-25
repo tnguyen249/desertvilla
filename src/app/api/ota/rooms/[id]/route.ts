@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { validateSafeIcalUrl } from "@/lib/url-safety";
 
 const updateIcalUrlSchema = z.object({
   icalImportUrl: z
     .string()
     .trim()
-    .url("Đường dẫn iCal phải là URL hợp lệ (bắt đầu bằng http:// hoặc https://).")
     .nullable()
     .or(z.literal("")),
 });
@@ -28,13 +28,21 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       );
     }
 
+    const rawUrl = parsed.data.icalImportUrl ?? "";
+    if (rawUrl !== "") {
+      const check = validateSafeIcalUrl(rawUrl);
+      if (!check.ok) {
+        return NextResponse.json(
+          { error: check.message ?? "Liên kết iCal không an toàn." },
+          { status: 400 }
+        );
+      }
+    }
+
     const updated = await prisma.room.update({
       where: { id },
       data: {
-        icalImportUrl:
-          parsed.data.icalImportUrl && parsed.data.icalImportUrl !== ""
-            ? parsed.data.icalImportUrl
-            : null,
+        icalImportUrl: rawUrl !== "" ? rawUrl : null,
       },
       include: { roomType: true },
     });

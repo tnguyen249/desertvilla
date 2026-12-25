@@ -2,6 +2,26 @@ import { UserRole } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 
+export function isAuthConfigured(): boolean {
+  return Boolean(
+    process.env.NEXT_PUBLIC_SUPABASE_URL &&
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  );
+}
+
+export function normalizeUserRole(raw: unknown): UserRole | null {
+  if (typeof raw !== "string") return null;
+  const upper = raw.trim().toUpperCase();
+  if (
+    upper === UserRole.ADMIN ||
+    upper === UserRole.MANAGER ||
+    upper === UserRole.RECEPTIONIST
+  ) {
+    return upper;
+  }
+  return null;
+}
+
 export async function getCurrentUserRole(): Promise<{
   email: string;
   role: UserRole;
@@ -22,21 +42,16 @@ export async function getCurrentUserRole(): Promise<{
 
   if (dbUser) return dbUser;
 
-  const metaRole =
-    (user.app_metadata?.role as string | undefined) ??
-    (user.user_metadata?.role as string | undefined);
+  // CHỈ tin cậy app_metadata.role (không fallback sang user_metadata.role).
+  const metaRole = normalizeUserRole(user.app_metadata?.role);
 
-  if (
-    metaRole === UserRole.ADMIN ||
-    metaRole === UserRole.MANAGER ||
-    metaRole === UserRole.RECEPTIONIST
-  ) {
-    return { email: user.email, role: metaRole };
-  }
-
-  return { email: user.email, role: UserRole.RECEPTIONIST };
+  return {
+    email: user.email,
+    role: metaRole ?? UserRole.RECEPTIONIST,
+  };
 }
 
 export function isManagerOrAdmin(role: UserRole | string | undefined): boolean {
-  return role === UserRole.ADMIN || role === UserRole.MANAGER;
+  const normalized = normalizeUserRole(role);
+  return normalized === UserRole.ADMIN || normalized === UserRole.MANAGER;
 }

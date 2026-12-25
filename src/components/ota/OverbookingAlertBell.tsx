@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Bell } from "lucide-react";
+import { AlertTriangle, Bell, Check } from "lucide-react";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -11,6 +11,7 @@ interface AlertItem {
   source: string;
   message: string;
   syncedAt: string;
+  resolvedAt: string | null;
   room: { roomNumber: string } | null;
 }
 
@@ -23,6 +24,7 @@ export function OverbookingAlertBell({
 }: OverbookingAlertBellProps) {
   const [open, setOpen] = useState(false);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const loadAlerts = useCallback(async () => {
@@ -54,6 +56,22 @@ export function OverbookingAlertBell({
     }
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [open]);
+
+  const handleResolve = async (alertId: string) => {
+    setResolvingId(alertId);
+    try {
+      const res = await fetch(`/api/ota/alerts/${alertId}`, {
+        method: "PATCH",
+      });
+      if (res.ok) {
+        setAlerts((prev) => prev.filter((item) => item.id !== alertId));
+      }
+    } catch {
+      // Bỏ qua lỗi mạng tạm thời
+    } finally {
+      setResolvingId(null);
+    }
+  };
 
   const count = alerts.length;
 
@@ -95,14 +113,14 @@ export function OverbookingAlertBell({
             </Link>
           </div>
 
-          <div className="max-h-72 divide-y overflow-y-auto">
+          <div className="max-h-80 divide-y overflow-y-auto">
             {alerts.length === 0 ? (
               <p className="p-4 text-center text-xs text-muted-foreground">
-                Không có cảnh báo đặt trùng nào.
+                Không có cảnh báo đặt trùng chưa xử lý.
               </p>
             ) : (
               alerts.map((item) => (
-                <div key={item.id} className="space-y-1 p-3 text-xs">
+                <div key={item.id} className="space-y-1.5 p-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-rose-700">
                       {item.room ? `Phòng ${item.room.roomNumber}` : "Cảnh báo OTA"}
@@ -114,6 +132,17 @@ export function OverbookingAlertBell({
                   <p className="leading-relaxed text-foreground">
                     {item.message}
                   </p>
+                  <div className="flex justify-end pt-0.5">
+                    <button
+                      type="button"
+                      disabled={resolvingId === item.id}
+                      onClick={() => handleResolve(item.id)}
+                      className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+                    >
+                      <Check className="h-3 w-3" />
+                      {resolvingId === item.id ? "Đang lưu..." : "Đã xử lý"}
+                    </button>
+                  </div>
                 </div>
               ))
             )}

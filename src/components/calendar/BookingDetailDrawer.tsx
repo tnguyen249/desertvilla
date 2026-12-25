@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import {
+  Check,
   LogIn,
   LogOut,
+  Pencil,
   Plus,
   Printer,
   Trash2,
@@ -11,7 +13,12 @@ import {
 } from "lucide-react";
 import { formatInTimeZone } from "date-fns-tz";
 import type { BookingStatus, PaymentMethod } from "@prisma/client";
-import type { BookingDTO, RoomDTO } from "@/types/calendar";
+import type {
+  BookingDTO,
+  ExtraChargeDTO,
+  PaymentDTO,
+  RoomDTO,
+} from "@/types/calendar";
 import {
   BOOKING_SOURCE_LABELS,
   BOOKING_STATUS_BADGE_CLASSES,
@@ -54,7 +61,7 @@ export function BookingDetailDrawer({
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
 
-  // Form sửa thông tin & đổi phòng
+  // Form sửa thông tin phòng & khách lưu trú
   const [roomId, setRoomId] = useState("");
   const [checkInDate, setCheckInDate] = useState("");
   const [checkOutDate, setCheckOutDate] = useState("");
@@ -63,15 +70,34 @@ export function BookingDetailDrawer({
   const [roomPrice, setRoomPrice] = useState(0);
   const [notes, setNotes] = useState("");
 
+  const [guestFullName, setGuestFullName] = useState("");
+  const [guestPhone, setGuestPhone] = useState("");
+  const [guestEmail, setGuestEmail] = useState("");
+  const [guestIdNumber, setGuestIdNumber] = useState("");
+  const [guestNationality, setGuestNationality] = useState("Việt Nam");
+
   // Form thêm phụ thu
   const [chargeName, setChargeName] = useState("");
   const [chargeQty, setChargeQty] = useState(1);
   const [chargeUnitPrice, setChargeUnitPrice] = useState(0);
 
+  // Sửa phụ thu inline
+  const [editingChargeId, setEditingChargeId] = useState<string | null>(null);
+  const [editChargeName, setEditChargeName] = useState("");
+  const [editChargeQty, setEditChargeQty] = useState(1);
+  const [editChargePrice, setEditChargePrice] = useState(0);
+
   // Form ghi nhận thanh toán
   const [paymentAmount, setPaymentAmount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
   const [paymentNote, setPaymentNote] = useState("");
+
+  // Sửa thanh toán inline
+  const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
+  const [editPaymentAmount, setEditPaymentAmount] = useState(0);
+  const [editPaymentMethod, setEditPaymentMethod] =
+    useState<PaymentMethod>("CASH");
+  const [editPaymentNote, setEditPaymentNote] = useState("");
 
   useEffect(() => {
     if (!booking) return;
@@ -87,14 +113,22 @@ export function BookingDetailDrawer({
     setRoomPrice(booking.roomPrice);
     setNotes(booking.notes ?? "");
 
+    setGuestFullName(booking.guest.fullName);
+    setGuestPhone(booking.guest.phone ?? "");
+    setGuestEmail(booking.guest.email ?? "");
+    setGuestIdNumber(booking.guest.idNumber ?? "");
+    setGuestNationality(booking.guest.nationality || "Việt Nam");
+
     setChargeName("");
     setChargeQty(1);
     setChargeUnitPrice(0);
+    setEditingChargeId(null);
 
     const remaining = Math.max(0, booking.totalAmount - booking.paidAmount);
     setPaymentAmount(remaining);
     setPaymentMethod("CASH");
     setPaymentNote("");
+    setEditingPaymentId(null);
   }, [booking]);
 
   if (!booking) return null;
@@ -154,8 +188,15 @@ export function BookingDetailDrawer({
         children,
         roomPrice,
         notes: notes || null,
+        guest: {
+          fullName: guestFullName,
+          phone: guestPhone || null,
+          email: guestEmail || null,
+          idNumber: guestIdNumber || null,
+          nationality: guestNationality || "Việt Nam",
+        },
       },
-      "Đã cập nhật thông tin đặt phòng."
+      "Đã cập nhật thông tin đặt phòng và khách lưu trú."
     );
   };
 
@@ -192,6 +233,71 @@ export function BookingDetailDrawer({
     }
   };
 
+  const startEditCharge = (charge: ExtraChargeDTO) => {
+    setEditingChargeId(charge.id);
+    setEditChargeName(charge.itemName);
+    setEditChargeQty(charge.quantity);
+    setEditChargePrice(charge.unitPrice);
+  };
+
+  const handleSaveEditCharge = async (chargeId: string) => {
+    setError(null);
+    setNotice(null);
+    setSaving(true);
+    try {
+      const res = await fetch(
+        `/api/bookings/${booking.id}/charges/${chargeId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            itemName: editChargeName,
+            quantity: editChargeQty,
+            unitPrice: editChargePrice,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể cập nhật phụ thu.");
+        return;
+      }
+      onUpdated(data as BookingDTO);
+      onRefreshCalendar();
+      setEditingChargeId(null);
+      setNotice("Đã cập nhật khoản phụ thu.");
+    } catch {
+      setError("Lỗi kết nối máy chủ.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeleteCharge = async (charge: ExtraChargeDTO) => {
+    if (!window.confirm(`Xóa phụ thu "${charge.itemName}"?`)) return;
+    setError(null);
+    setNotice(null);
+    setSaving(true);
+    try {
+      const res = await fetch(
+        `/api/bookings/${booking.id}/charges/${charge.id}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể xóa phụ thu.");
+        return;
+      }
+      onUpdated(data as BookingDTO);
+      onRefreshCalendar();
+      setNotice("Đã xóa khoản phụ thu và cập nhật lại tổng tiền.");
+    } catch {
+      setError("Lỗi kết nối máy chủ.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleAddPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -220,6 +326,81 @@ export function BookingDetailDrawer({
       setNotice("Đã ghi nhận thanh toán thành công.");
     } catch {
       setError("Lỗi kết nối máy chủ. Vui lòng thử lại.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEditPayment = (payment: PaymentDTO) => {
+    setEditingPaymentId(payment.id);
+    setEditPaymentAmount(payment.amount);
+    setEditPaymentMethod(payment.method);
+    setEditPaymentNote(payment.note ?? "");
+  };
+
+  const handleSaveEditPayment = async (paymentId: string) => {
+    setError(null);
+    setNotice(null);
+    setSaving(true);
+    try {
+      const res = await fetch(
+        `/api/bookings/${booking.id}/payments/${paymentId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            amount: editPaymentAmount,
+            method: editPaymentMethod,
+            note: editPaymentNote || null,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể cập nhật giao dịch thanh toán.");
+        return;
+      }
+      const updated = data as BookingDTO;
+      onUpdated(updated);
+      onRefreshCalendar();
+      setEditingPaymentId(null);
+      setPaymentAmount(Math.max(0, updated.totalAmount - updated.paidAmount));
+      setNotice("Đã cập nhật giao dịch thanh toán.");
+    } catch {
+      setError("Lỗi kết nối máy chủ.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDeletePayment = async (payment: PaymentDTO) => {
+    if (
+      !window.confirm(
+        `Xóa giao dịch ${formatCurrency(payment.amount)} (${PAYMENT_METHOD_LABELS[payment.method]})?`
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    setSaving(true);
+    try {
+      const res = await fetch(
+        `/api/bookings/${booking.id}/payments/${payment.id}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Không thể xóa giao dịch thanh toán.");
+        return;
+      }
+      const updated = data as BookingDTO;
+      onUpdated(updated);
+      onRefreshCalendar();
+      setPaymentAmount(Math.max(0, updated.totalAmount - updated.paidAmount));
+      setNotice("Đã xóa giao dịch và tính lại số tiền đã thu.");
+    } catch {
+      setError("Lỗi kết nối máy chủ.");
     } finally {
       setSaving(false);
     }
@@ -431,7 +612,7 @@ export function BookingDetailDrawer({
           {/* Chuyển tab */}
           <div className="flex border-b print:hidden">
             {[
-              { id: "details" as const, label: "Chi tiết & Đổi phòng" },
+              { id: "details" as const, label: "Khách & Phòng" },
               {
                 id: "charges" as const,
                 label: `Phụ thu (${booking.extraCharges.length})`,
@@ -457,9 +638,68 @@ export function BookingDetailDrawer({
             ))}
           </div>
 
-          {/* Tab 1: Chi tiết & Đổi phòng */}
+          {/* Tab 1: Thông tin khách & Đổi phòng */}
           <div className={cn(tab !== "details" && "hidden print:hidden")}>
-            <form onSubmit={handleSaveDetails} className="space-y-3">
+            <form onSubmit={handleSaveDetails} className="space-y-4">
+              {/* Khối thông tin khách lưu trú */}
+              <div className="space-y-3 rounded-lg border bg-secondary/20 p-3">
+                <h3 className="text-sm font-semibold">Thông tin khách lưu trú</h3>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-xs font-medium">
+                      Họ tên khách <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={guestFullName}
+                      onChange={(e) => setGuestFullName(e.target.value)}
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium">Số điện thoại</label>
+                    <input
+                      type="tel"
+                      value={guestPhone}
+                      onChange={(e) => setGuestPhone(e.target.value)}
+                      placeholder="Chưa có SĐT"
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium">CCCD / Hộ chiếu</label>
+                    <input
+                      type="text"
+                      value={guestIdNumber}
+                      onChange={(e) => setGuestIdNumber(e.target.value)}
+                      placeholder="Chưa có số giấy tờ"
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium">Email</label>
+                    <input
+                      type="email"
+                      value={guestEmail}
+                      onChange={(e) => setGuestEmail(e.target.value)}
+                      placeholder="Tùy chọn"
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium">Quốc tịch</label>
+                    <input
+                      type="text"
+                      value={guestNationality}
+                      onChange={(e) => setGuestNationality(e.target.value)}
+                      className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Khối phòng & thời gian lưu trú */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1 sm:col-span-2">
                   <label className="text-sm font-medium">Phòng</label>
@@ -562,7 +802,7 @@ export function BookingDetailDrawer({
             </form>
           </div>
 
-          {/* Tab 2: Phụ thu (hiển thị cả khi in) */}
+          {/* Tab 2: Phụ thu (có sửa/xóa inline) */}
           <div className={cn("space-y-4", tab !== "charges" && "hidden print:block")}>
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">Danh sách phụ thu</h3>
@@ -572,23 +812,89 @@ export function BookingDetailDrawer({
                 </p>
               ) : (
                 <div className="divide-y rounded-md border">
-                  {booking.extraCharges.map((charge) => (
-                    <div
-                      key={charge.id}
-                      className="flex items-center justify-between px-3 py-2 text-sm"
-                    >
-                      <div>
-                        <div className="font-medium">{charge.itemName}</div>
-                        <div className="text-xs text-muted-foreground">
-                          {charge.quantity} × {formatCurrency(charge.unitPrice)} •{" "}
-                          {formatDate(charge.createdAt)}
+                  {booking.extraCharges.map((charge) =>
+                    editingChargeId === charge.id ? (
+                      <div key={charge.id} className="space-y-2 bg-secondary/30 p-3">
+                        <input
+                          type="text"
+                          value={editChargeName}
+                          onChange={(e) => setEditChargeName(e.target.value)}
+                          className="w-full rounded border bg-background px-2.5 py-1.5 text-sm"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            value={editChargeQty}
+                            onChange={(e) => setEditChargeQty(Number(e.target.value))}
+                            className="rounded border bg-background px-2.5 py-1.5 text-sm"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            step={5000}
+                            value={editChargePrice}
+                            onChange={(e) => setEditChargePrice(Number(e.target.value))}
+                            className="rounded border bg-background px-2.5 py-1.5 text-sm"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingChargeId(null)}
+                            className="rounded border bg-background px-2.5 py-1 text-xs hover:bg-muted"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleSaveEditCharge(charge.id)}
+                            className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                          >
+                            <Check className="h-3 w-3" />
+                            Lưu
+                          </button>
                         </div>
                       </div>
-                      <div className="font-semibold">
-                        {formatCurrency(charge.totalPrice)}
+                    ) : (
+                      <div
+                        key={charge.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <div className="font-medium">{charge.itemName}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {charge.quantity} × {formatCurrency(charge.unitPrice)} •{" "}
+                            {formatDate(charge.createdAt)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold">
+                            {formatCurrency(charge.totalPrice)}
+                          </span>
+                          <div className="flex items-center gap-1 print:hidden">
+                            <button
+                              type="button"
+                              onClick={() => startEditCharge(charge)}
+                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              title="Sửa phụ thu"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCharge(charge)}
+                              className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                              title="Xóa phụ thu"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  )}
                 </div>
               )}
             </div>
@@ -654,7 +960,7 @@ export function BookingDetailDrawer({
             </form>
           </div>
 
-          {/* Tab 3: Thanh toán (hiển thị cả khi in) */}
+          {/* Tab 3: Thanh toán (có sửa/xóa inline) */}
           <div className={cn("space-y-4", tab !== "payments" && "hidden print:block")}>
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">Lịch sử thanh toán</h3>
@@ -664,25 +970,100 @@ export function BookingDetailDrawer({
                 </p>
               ) : (
                 <div className="divide-y rounded-md border">
-                  {booking.payments.map((payment) => (
-                    <div
-                      key={payment.id}
-                      className="flex items-center justify-between px-3 py-2 text-sm"
-                    >
-                      <div>
-                        <div className="font-medium">
-                          {PAYMENT_METHOD_LABELS[payment.method]}
+                  {booking.payments.map((payment) =>
+                    editingPaymentId === payment.id ? (
+                      <div key={payment.id} className="space-y-2 bg-secondary/30 p-3">
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="number"
+                            min={1}
+                            step={10000}
+                            value={editPaymentAmount}
+                            onChange={(e) =>
+                              setEditPaymentAmount(Number(e.target.value))
+                            }
+                            className="rounded border bg-background px-2.5 py-1.5 text-sm"
+                          />
+                          <select
+                            value={editPaymentMethod}
+                            onChange={(e) =>
+                              setEditPaymentMethod(e.target.value as PaymentMethod)
+                            }
+                            className="rounded border bg-background px-2.5 py-1.5 text-sm"
+                          >
+                            {Object.entries(PAYMENT_METHOD_LABELS).map(([k, l]) => (
+                              <option key={k} value={k}>
+                                {l}
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                        <div className="text-xs text-muted-foreground">
-                          {formatDateTime(payment.paidAt)}
-                          {payment.note ? ` • ${payment.note}` : ""}
+                        <input
+                          type="text"
+                          value={editPaymentNote}
+                          onChange={(e) => setEditPaymentNote(e.target.value)}
+                          placeholder="Ghi chú giao dịch"
+                          className="w-full rounded border bg-background px-2.5 py-1.5 text-sm"
+                        />
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPaymentId(null)}
+                            className="rounded border bg-background px-2.5 py-1 text-xs hover:bg-muted"
+                          >
+                            Hủy
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={() => handleSaveEditPayment(payment.id)}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700"
+                          >
+                            <Check className="h-3 w-3" />
+                            Lưu
+                          </button>
                         </div>
                       </div>
-                      <div className="font-semibold text-emerald-700">
-                        {formatCurrency(payment.amount)}
+                    ) : (
+                      <div
+                        key={payment.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
+                      >
+                        <div>
+                          <div className="font-medium">
+                            {PAYMENT_METHOD_LABELS[payment.method]}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {formatDateTime(payment.paidAt)}
+                            {payment.note ? ` • ${payment.note}` : ""}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-emerald-700">
+                            {formatCurrency(payment.amount)}
+                          </span>
+                          <div className="flex items-center gap-1 print:hidden">
+                            <button
+                              type="button"
+                              onClick={() => startEditPayment(payment)}
+                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              title="Sửa thanh toán"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePayment(payment)}
+                              className="rounded p-1 text-rose-600 hover:bg-rose-50"
+                              title="Xóa thanh toán"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    )
+                  )}
                 </div>
               )}
             </div>

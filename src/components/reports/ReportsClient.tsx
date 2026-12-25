@@ -10,10 +10,11 @@ import {
   TrendingUp,
   Wallet,
 } from "lucide-react";
-import type { BookingSource } from "@prisma/client";
-import { BOOKING_SOURCE_LABELS } from "@/lib/constants";
+import type { BookingSource, PaymentMethod } from "@prisma/client";
+import { BOOKING_SOURCE_LABELS, PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { AppShell } from "@/components/layout/AppShell";
 
 interface OccupancyPoint {
   dateStr: string;
@@ -28,6 +29,7 @@ interface SourceRevenue {
   source: BookingSource;
   revenue: number;
   count: number;
+  nights?: number;
   share: number;
 }
 
@@ -46,7 +48,10 @@ interface ReportsDTO {
   sellableRoomsCount: number;
   averageOccupancy: number;
   totalRevenue: number;
+  roomRevenue?: number;
+  extraChargeRevenue?: number;
   totalCollected: number;
+  collectedByMethod?: Record<PaymentMethod, number>;
   directGroupRevenue: number;
   otaGroupRevenue: number;
   occupancySeries: OccupancyPoint[];
@@ -102,7 +107,8 @@ export function ReportsClient() {
     data && data.totalRevenue > 0 ? Math.max(0, 100 - directShare) : 0;
 
   return (
-    <div className="min-h-screen bg-background pb-10">
+    <AppShell>
+      <div className="pb-6">
       <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-3">
@@ -189,7 +195,7 @@ export function ReportsClient() {
         ) : data ? (
           <>
             {/* KPI cards - dễ đọc bằng 1 tay trên điện thoại */}
-            <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border bg-card p-4 shadow-sm">
                 <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
                   <span>Công suất phòng trung bình</span>
@@ -206,15 +212,36 @@ export function ReportsClient() {
 
               <div className="rounded-xl border bg-card p-4 shadow-sm">
                 <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-                  <span>Tổng doanh thu</span>
-                  <Wallet className="h-4 w-4 text-emerald-600" />
+                  <span>Doanh thu theo đêm trong kỳ</span>
+                  <Wallet className="h-4 w-4 text-primary" />
                 </div>
-                <div className="mt-2 text-3xl font-bold text-primary">
+                <div className="mt-2 text-2xl font-bold text-primary">
                   {formatCurrency(data.totalRevenue)}
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Thực thu: {formatCurrency(data.totalCollected)}
+                  Phòng: {formatCurrency(data.roomRevenue ?? data.totalRevenue)} • Phụ thu:{" "}
+                  {formatCurrency(data.extraChargeRevenue ?? 0)}
                 </p>
+              </div>
+
+              <div className="rounded-xl border bg-card p-4 shadow-sm">
+                <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+                  <span>Thực thu trong kỳ (theo ngày thu)</span>
+                  <Wallet className="h-4 w-4 text-emerald-600" />
+                </div>
+                <div className="mt-2 text-2xl font-bold text-emerald-700">
+                  {formatCurrency(data.totalCollected)}
+                </div>
+                {data.collectedByMethod ? (
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    TM: {formatCurrency(data.collectedByMethod.CASH)} • CK:{" "}
+                    {formatCurrency(data.collectedByMethod.BANK_TRANSFER)}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Tính theo ngày giao dịch thanh toán
+                  </p>
+                )}
               </div>
 
               <div className="rounded-xl border bg-card p-4 shadow-sm">
@@ -243,6 +270,26 @@ export function ReportsClient() {
                 </div>
               </div>
             </section>
+
+            {data.collectedByMethod && (
+              <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {(Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[]).map(
+                  (method) => (
+                    <div
+                      key={method}
+                      className="rounded-lg border bg-card px-3 py-2.5 text-xs"
+                    >
+                      <div className="text-muted-foreground">
+                        Thực thu — {PAYMENT_METHOD_LABELS[method]}
+                      </div>
+                      <div className="mt-0.5 text-sm font-bold text-foreground">
+                        {formatCurrency(data.collectedByMethod?.[method] ?? 0)}
+                      </div>
+                    </div>
+                  )
+                )}
+              </section>
+            )}
 
             {/* Biểu đồ công suất phòng (%) */}
             <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-5">
@@ -376,6 +423,7 @@ export function ReportsClient() {
           </>
         ) : null}
       </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }

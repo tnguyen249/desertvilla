@@ -1,5 +1,5 @@
-import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { createServerClient } from "@supabase/ssr";
 
 // Các route công khai có cơ chế xác thực riêng (token / CRON_SECRET / x-api-key)
 const PUBLIC_API_PREFIXES = [
@@ -9,25 +9,38 @@ const PUBLIC_API_PREFIXES = [
 ];
 
 // Các route chỉ dành cho ADMIN và MANAGER
-const PRIVILEGED_PAGE_PREFIXES = ["/reports", "/settings/ota"];
+const PRIVILEGED_PAGE_PREFIXES = ["/reports", "/settings/ota", "/settings/rooms"];
 const PRIVILEGED_API_PREFIXES = [
   "/api/reports",
   "/api/ota/rooms",
   "/api/ota/sync",
+  "/api/room-types",
 ];
 
 // Các route yêu cầu đăng nhập (ADMIN, MANAGER, RECEPTIONIST)
 const PROTECTED_PAGE_PREFIXES = [
   "/calendar",
+  "/front-desk",
   "/housekeeping",
+  "/cashbook",
   "/reports",
   "/settings/ota",
+  "/settings/rooms",
 ];
 
 function startsWithAny(pathname: string, prefixes: string[]): boolean {
   return prefixes.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );
+}
+
+function normalizeRole(raw: unknown): string {
+  if (typeof raw !== "string") return "RECEPTIONIST";
+  const upper = raw.trim().toUpperCase();
+  if (upper === "ADMIN" || upper === "MANAGER" || upper === "RECEPTIONIST") {
+    return upper;
+  }
+  return "RECEPTIONIST";
 }
 
 export async function middleware(request: NextRequest) {
@@ -92,11 +105,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  const role =
-    (user.app_metadata?.role as string | undefined) ??
-    (user.user_metadata?.role as string | undefined) ??
-    "RECEPTIONIST";
-
+  // CHỈ tin cậy app_metadata.role (do server/admin quản lý). Tuyệt đối không đọc user_metadata.role.
+  const role = normalizeRole(user.app_metadata?.role);
   const isPrivilegedUser = role === "ADMIN" || role === "MANAGER";
 
   if ((isPrivilegedPage || isPrivilegedApi) && !isPrivilegedUser) {
@@ -121,7 +131,9 @@ export async function middleware(request: NextRequest) {
 export const config = {
   matcher: [
     "/calendar/:path*",
+    "/front-desk/:path*",
     "/housekeeping/:path*",
+    "/cashbook/:path*",
     "/reports/:path*",
     "/settings/:path*",
     "/api/:path*",

@@ -1,13 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import {
-  CalendarDays,
   CheckCircle2,
-  Home,
+  Clock,
   RefreshCw,
   Sparkles,
+  Wrench,
 } from "lucide-react";
 import type { HousekeepingStatus } from "@prisma/client";
 import type { RoomDTO } from "@/types/calendar";
@@ -16,6 +15,7 @@ import {
   HOUSEKEEPING_LABELS,
 } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { AppShell } from "@/components/layout/AppShell";
 
 type FilterStatus = "ALL" | HousekeepingStatus;
 
@@ -39,6 +39,10 @@ export function HousekeepingClient() {
   const [zoneFilter, setZoneFilter] = useState<string>("ALL");
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [maintenanceRoomId, setMaintenanceRoomId] = useState<string | null>(
+    null
+  );
+  const [maintenanceNoteDraft, setMaintenanceNoteDraft] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,7 +70,11 @@ export function HousekeepingClient() {
     loadRooms();
   }, [loadRooms]);
 
-  const updateStatus = async (room: RoomDTO, nextStatus: HousekeepingStatus) => {
+  const updateStatus = async (
+    room: RoomDTO,
+    nextStatus: HousekeepingStatus,
+    maintenanceNote?: string | null
+  ) => {
     setUpdatingId(room.id);
     setError(null);
     setNotice(null);
@@ -74,7 +82,10 @@ export function HousekeepingClient() {
       const res = await fetch(`/api/rooms/${room.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ housekeepingStatus: nextStatus }),
+        body: JSON.stringify({
+          housekeepingStatus: nextStatus,
+          ...(maintenanceNote !== undefined ? { maintenanceNote } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -82,8 +93,14 @@ export function HousekeepingClient() {
         return;
       }
       setRooms((prev) =>
-        prev.map((item) => (item.id === room.id ? (data as RoomDTO) : item))
+        prev.map((item) =>
+          item.id === room.id
+            ? { ...item, ...(data as RoomDTO) }
+            : item
+        )
       );
+      setMaintenanceRoomId(null);
+      setMaintenanceNoteDraft("");
       setNotice(
         `Phòng ${room.roomNumber} đã chuyển sang "${HOUSEKEEPING_LABELS[nextStatus]}".`
       );
@@ -124,6 +141,9 @@ export function HousekeepingClient() {
         return true;
       })
       .sort((a, b) => {
+        // Ưu tiên phòng sắp có khách đến 14:00 trong cùng trạng thái
+        if (a.hasArrivalToday && !b.hasArrivalToday) return -1;
+        if (!a.hasArrivalToday && b.hasArrivalToday) return 1;
         const diff =
           PRIORITY_ORDER[a.housekeepingStatus] -
           PRIORITY_ORDER[b.housekeepingStatus];
@@ -133,80 +153,60 @@ export function HousekeepingClient() {
   }, [rooms, statusFilter, zoneFilter]);
 
   return (
-    <div className="min-h-screen bg-background pb-10">
+    <AppShell>
       <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <Link
-              href="/"
-              className="rounded-md border p-2 text-muted-foreground hover:bg-muted"
-              aria-label="Về trang chủ"
-            >
-              <Home className="h-4 w-4" />
-            </Link>
-            <div>
-              <h1 className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
-                <Sparkles className="h-5 w-5 text-primary" />
-                Buồng phòng
-              </h1>
-              <p className="text-xs text-muted-foreground">
-                Ưu tiên phòng chưa dọn — bấm 1 nút để hoàn tất
-              </p>
-            </div>
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-2 px-4 py-3">
+          <div>
+            <h1 className="flex items-center gap-1.5 text-lg font-bold tracking-tight">
+              <Sparkles className="h-5 w-5 text-primary" />
+              Buồng phòng
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              Ưu tiên phòng chưa dọn & có khách sắp đến lúc 14:00
+            </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Link
-              href="/calendar"
-              className="inline-flex items-center gap-1 rounded-md border px-2.5 py-2 text-xs font-medium hover:bg-muted sm:text-sm"
-            >
-              <CalendarDays className="h-4 w-4" />
-              <span className="hidden sm:inline">Lịch phòng</span>
-            </Link>
-            <button
-              type="button"
-              onClick={loadRooms}
-              disabled={loading}
-              className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
-              aria-label="Làm mới danh sách"
-            >
-              <RefreshCw
-                className={cn("h-4 w-4", loading && "animate-spin")}
-              />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={loadRooms}
+            disabled={loading}
+            className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
+            aria-label="Làm mới danh sách"
+          >
+            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl space-y-4 px-4 py-4">
+      <main className="mx-auto max-w-4xl space-y-4 px-4 py-4">
         {/* Thẻ thống kê nhanh tối ưu chạm trên mobile */}
         <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          {(
-            ["DIRTY", "INSPECTING", "CLEAN", "MAINTENANCE"] as const
-          ).map((status) => (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setStatusFilter(status)}
-              className={cn(
-                "flex flex-col items-start rounded-xl border bg-card p-3 text-left transition-all",
-                statusFilter === status
-                  ? "border-primary ring-2 ring-primary/20"
-                  : "hover:bg-secondary/40"
-              )}
-            >
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <span
-                  className={cn(
-                    "h-2.5 w-2.5 rounded-full",
-                    HOUSEKEEPING_DOT_COLORS[status]
-                  )}
-                />
-                {HOUSEKEEPING_LABELS[status]}
-              </span>
-              <span className="mt-1 text-2xl font-bold">{counts[status]}</span>
-            </button>
-          ))}
+          {(["DIRTY", "INSPECTING", "CLEAN", "MAINTENANCE"] as const).map(
+            (status) => (
+              <button
+                key={status}
+                type="button"
+                onClick={() => setStatusFilter(status)}
+                className={cn(
+                  "flex flex-col items-start rounded-xl border bg-card p-3 text-left transition-all",
+                  statusFilter === status
+                    ? "border-primary ring-2 ring-primary/20"
+                    : "hover:bg-secondary/40"
+                )}
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <span
+                    className={cn(
+                      "h-2.5 w-2.5 rounded-full",
+                      HOUSEKEEPING_DOT_COLORS[status]
+                    )}
+                  />
+                  {HOUSEKEEPING_LABELS[status]}
+                </span>
+                <span className="mt-1 text-2xl font-bold">{counts[status]}</span>
+              </button>
+            )
+          )}
         </section>
 
         {/* Bộ lọc */}
@@ -265,71 +265,149 @@ export function HousekeepingClient() {
             visibleRooms.map((room) => (
               <div
                 key={room.id}
-                className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+                className={cn(
+                  "flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-sm",
+                  room.hasArrivalToday &&
+                    room.housekeepingStatus !== "CLEAN" &&
+                    "border-amber-300 bg-amber-50/40"
+                )}
               >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xl font-bold">{room.roomNumber}</span>
-                    <span
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
-                        STATUS_BADGE_CLASSES[room.housekeepingStatus]
-                      )}
-                    >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xl font-bold">{room.roomNumber}</span>
                       <span
                         className={cn(
-                          "h-2 w-2 rounded-full",
-                          HOUSEKEEPING_DOT_COLORS[room.housekeepingStatus]
+                          "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
+                          STATUS_BADGE_CLASSES[room.housekeepingStatus]
                         )}
-                      />
-                      {HOUSEKEEPING_LABELS[room.housekeepingStatus]}
-                    </span>
+                      >
+                        <span
+                          className={cn(
+                            "h-2 w-2 rounded-full",
+                            HOUSEKEEPING_DOT_COLORS[room.housekeepingStatus]
+                          )}
+                        />
+                        {HOUSEKEEPING_LABELS[room.housekeepingStatus]}
+                      </span>
+                      {room.hasArrivalToday && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                          <Clock className="h-3 w-3" />
+                          Khách sắp đến 14:00
+                        </span>
+                      )}
+                      {room.isInHouse && (
+                        <span className="rounded-full bg-orange-100 px-2.5 py-0.5 text-xs font-medium text-orange-800">
+                          Đang có khách ở
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                      {room.roomType.name} • {room.zone}
+                      {room.arrivalGuestName
+                        ? ` • Khách đến: ${room.arrivalGuestName}`
+                        : ""}
+                    </p>
+                    {room.maintenanceNote && (
+                      <p className="inline-flex items-center gap-1 text-xs font-medium text-slate-700">
+                        <Wrench className="h-3.5 w-3.5" />
+                        Lý do bảo trì: {room.maintenanceNote}
+                      </p>
+                    )}
                   </div>
-                  <p className="text-sm text-muted-foreground">
-                    {room.roomType.name} • {room.zone}
-                  </p>
+
+                  <div className="flex flex-wrap gap-2">
+                    {room.housekeepingStatus !== "CLEAN" ? (
+                      <button
+                        type="button"
+                        disabled={updatingId === room.id}
+                        onClick={() => updateStatus(room, "CLEAN")}
+                        className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 sm:flex-none"
+                      >
+                        <CheckCircle2 className="h-5 w-5" />
+                        {updatingId === room.id
+                          ? "Đang cập nhật..."
+                          : "Đã dọn xong (Sẵn sàng)"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={updatingId === room.id}
+                        onClick={() => updateStatus(room, "DIRTY")}
+                        className="inline-flex min-h-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                      >
+                        Đánh dấu chưa dọn
+                      </button>
+                    )}
+
+                    {room.housekeepingStatus === "DIRTY" && (
+                      <button
+                        type="button"
+                        disabled={updatingId === room.id}
+                        onClick={() => updateStatus(room, "INSPECTING")}
+                        className="inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 py-2 text-xs font-medium hover:bg-muted disabled:opacity-60"
+                      >
+                        Đang kiểm tra
+                      </button>
+                    )}
+
+                    {room.housekeepingStatus !== "MAINTENANCE" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMaintenanceRoomId(
+                            maintenanceRoomId === room.id ? null : room.id
+                          );
+                          setMaintenanceNoteDraft(room.maintenanceNote ?? "");
+                        }}
+                        className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        <Wrench className="h-3.5 w-3.5" />
+                        Báo bảo trì
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2">
-                  {room.housekeepingStatus !== "CLEAN" ? (
-                    <button
-                      type="button"
-                      disabled={updatingId === room.id}
-                      onClick={() => updateStatus(room, "CLEAN")}
-                      className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60 sm:flex-none"
-                    >
-                      <CheckCircle2 className="h-5 w-5" />
-                      {updatingId === room.id
-                        ? "Đang cập nhật..."
-                        : "Đã dọn xong (Sẵn sàng)"}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={updatingId === room.id}
-                      onClick={() => updateStatus(room, "DIRTY")}
-                      className="inline-flex min-h-10 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
-                    >
-                      Đánh dấu chưa dọn
-                    </button>
-                  )}
-
-                  {room.housekeepingStatus === "DIRTY" && (
-                    <button
-                      type="button"
-                      disabled={updatingId === room.id}
-                      onClick={() => updateStatus(room, "INSPECTING")}
-                      className="inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 py-2 text-xs font-medium hover:bg-muted disabled:opacity-60"
-                    >
-                      Đang kiểm tra
-                    </button>
-                  )}
-                </div>
+                {maintenanceRoomId === room.id && (
+                  <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:flex-row">
+                    <input
+                      type="text"
+                      value={maintenanceNoteDraft}
+                      onChange={(e) => setMaintenanceNoteDraft(e.target.value)}
+                      placeholder="Nhập lý do bảo trì (VD: hỏng điều hòa, rò nước...)"
+                      className="flex-1 rounded-md border bg-white px-3 py-2 text-sm"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={updatingId === room.id}
+                        onClick={() =>
+                          updateStatus(
+                            room,
+                            "MAINTENANCE",
+                            maintenanceNoteDraft.trim() || "Cần kiểm tra bảo trì"
+                          )
+                        }
+                        className="rounded-md bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                      >
+                        Lưu bảo trì
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMaintenanceRoomId(null)}
+                        className="rounded-md border bg-white px-3 py-2 text-xs hover:bg-muted"
+                      >
+                        Hủy
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ))
           )}
         </section>
       </main>
-    </div>
+    </AppShell>
   );
 }

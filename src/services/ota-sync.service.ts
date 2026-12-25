@@ -10,6 +10,7 @@ import { formatInTimeZone } from "date-fns-tz";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { APP_TIMEZONE, formatDate } from "@/lib/format";
+import { validateSafeIcalUrl } from "@/lib/url-safety";
 import {
   BookingError,
   calculateNights,
@@ -201,10 +202,16 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
   };
 
   try {
+    const safeCheck = validateSafeIcalUrl(room.icalImportUrl.trim());
+    if (!safeCheck.ok) {
+      throw new Error(safeCheck.message ?? "Liên kết iCal không an toàn (chặn SSRF).");
+    }
+
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     const response = await fetch(room.icalImportUrl.trim(), {
       cache: "no-store",
+      redirect: "error",
       signal: controller.signal,
     });
     clearTimeout(timeout);

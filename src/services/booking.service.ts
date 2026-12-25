@@ -184,15 +184,54 @@ export async function createBooking(input: CreateBookingInput) {
       checkOut,
     });
 
-    const guest = await tx.guest.create({
-      data: {
-        fullName: input.guestName,
-        phone: input.guestPhone || null,
-        email: input.guestEmail || null,
-        idNumber: input.guestIdNumber || null,
-        nationality: input.guestNationality || "Việt Nam",
-      },
-    });
+    // Tự động tái sử dụng hồ sơ khách quen theo CCCD hoặc SĐT
+    const normalizedPhone = input.guestPhone?.trim() || null;
+    const normalizedIdNumber = input.guestIdNumber?.trim() || null;
+    let guest = null as { id: string } | null;
+
+    if (normalizedIdNumber || normalizedPhone) {
+      const orConditions: Prisma.GuestWhereInput[] = [];
+      if (normalizedIdNumber) {
+        orConditions.push({ idNumber: normalizedIdNumber });
+      }
+      if (normalizedPhone) {
+        orConditions.push({ phone: normalizedPhone });
+      }
+      const existingGuest = await tx.guest.findFirst({
+        where: {
+          OR: orConditions,
+          fullName: { not: "Khách Booking.com" },
+        },
+        orderBy: { updatedAt: "desc" },
+      });
+
+      if (existingGuest) {
+        guest = await tx.guest.update({
+          where: { id: existingGuest.id },
+          data: {
+            fullName: input.guestName,
+            phone: normalizedPhone ?? existingGuest.phone,
+            email: input.guestEmail?.trim() || existingGuest.email,
+            idNumber: normalizedIdNumber ?? existingGuest.idNumber,
+            nationality: input.guestNationality || existingGuest.nationality,
+          },
+          select: { id: true },
+        });
+      }
+    }
+
+    if (!guest) {
+      guest = await tx.guest.create({
+        data: {
+          fullName: input.guestName,
+          phone: normalizedPhone,
+          email: input.guestEmail?.trim() || null,
+          idNumber: normalizedIdNumber,
+          nationality: input.guestNationality || "Việt Nam",
+        },
+        select: { id: true },
+      });
+    }
 
     const booking = await tx.booking.create({
       data: {
@@ -238,7 +277,17 @@ export interface UpdateBookingInput {
   source?: BookingSource;
   status?: BookingStatus;
   notes?: string | null;
+  guest?: {
+    fullName: string;
+    phone?: string | null;
+    email?: string | null;
+    idNumber?: string | null;
+    nationality?: string;
+    notes?: string | null;
+  };
 }
+
+const DEFAULT_OTA_GUEST_NAME = "Khách Booking.com";
 
 export async function updateBooking(id: string, input: UpdateBookingInput) {
   return prisma.$transaction(async (tx) => {
@@ -246,6 +295,7 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
       where: { id },
       include: {
         extraCharges: { select: { totalPrice: true } },
+        guest: true,
       },
     });
 
@@ -296,10 +346,53 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
     );
     const nextTotalAmount = nights * nextRoomPrice + extraTotal;
 
+    let nextGuestId = existing.guestId;
+    if (input.guest) {
+      const cleanName = input.guest.fullName.trim();
+      const cleanPhone = input.guest.phone?.trim() || null;
+      const cleanEmail = input.guest.email?.trim() || null;
+      const cleanIdNumber = input.guest.idNumber?.trim() || null;
+      const cleanNationality =
+        input.guest.nationality?.trim() || existing.guest.nationality || "Việt Nam";
+      const cleanNotes =
+        input.guest.notes !== undefined
+          ? input.guest.notes?.trim() || null
+          : existing.guest.notes;
+
+      // Nếu đơn đang gắn với khách mặc định "Khách Booking.com" thì tách ra hồ sơ riêng
+      if (existing.guest.fullName === DEFAULT_OTA_GUEST_NAME) {
+        const createdGuest = await tx.guest.create({
+          data: {
+            fullName: cleanName,
+            phone: cleanPhone,
+            email: cleanEmail,
+            idNumber: cleanIdNumber,
+            nationality: cleanNationality,
+            notes: cleanNotes,
+          },
+          select: { id: true },
+        });
+        nextGuestId = createdGuest.id;
+      } else {
+        await tx.guest.update({
+          where: { id: existing.guestId },
+          data: {
+            fullName: cleanName,
+            phone: cleanPhone,
+            email: cleanEmail,
+            idNumber: cleanIdNumber,
+            nationality: cleanNationality,
+            notes: cleanNotes,
+          },
+        });
+      }
+    }
+
     const updated = await tx.booking.update({
       where: { id: existing.id },
       data: {
         roomId: nextRoomId,
+        guestId: nextGuestId,
         checkIn: nextCheckIn,
         checkOut: nextCheckOut,
         adults: input.adults ?? existing.adults,
@@ -391,6 +484,91 @@ export async function addExtraCharge(
   });
 }
 
+async function recalculateBookingTotal(
+  tx: Prisma.TransactionClient,
+  bookingId: string
+) {
+  const booking = await tx.booking.findUnique({
+    where: { id: bookingId },
+    include: { extraCharges: { select: { totalPrice: true } } },
+  });
+  if (!booking) return;
+  const nights = calculateNights(booking.checkIn, booking.checkOut);
+  const extraTotal = booking.extraCharges.reduce(
+    (sum, item) => sum + item.totalPrice,
+    0
+  );
+  await tx.booking.update({
+    where: { id: bookingId },
+    data: { totalAmount: nights * booking.roomPrice + extraTotal },
+  });
+}
+
+async function recalculateBookingPaidAmount(
+  tx: Prisma.TransactionClient,
+  bookingId: string
+) {
+  const agg = await tx.payment.aggregate({
+    where: { bookingId },
+    _sum: { amount: true },
+  });
+  await tx.booking.update({
+    where: { id: bookingId },
+    data: { paidAmount: agg._sum.amount ?? 0 },
+  });
+}
+
+export async function updateExtraCharge(
+  bookingId: string,
+  chargeId: string,
+  input: { itemName?: string; quantity?: number; unitPrice?: number }
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.extraCharge.findFirst({
+      where: { id: chargeId, bookingId },
+    });
+    if (!existing) {
+      throw new BookingError("Không tìm thấy khoản phụ thu cần sửa.", 404);
+    }
+
+    const nextQty = input.quantity ?? existing.quantity;
+    const nextUnitPrice = input.unitPrice ?? existing.unitPrice;
+    await tx.extraCharge.update({
+      where: { id: chargeId },
+      data: {
+        itemName: input.itemName ?? existing.itemName,
+        quantity: nextQty,
+        unitPrice: nextUnitPrice,
+        totalPrice: nextQty * nextUnitPrice,
+      },
+    });
+
+    await recalculateBookingTotal(tx, bookingId);
+    return tx.booking.findUnique({
+      where: { id: bookingId },
+      include: bookingDetailInclude,
+    });
+  });
+}
+
+export async function deleteExtraCharge(bookingId: string, chargeId: string) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.extraCharge.findFirst({
+      where: { id: chargeId, bookingId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new BookingError("Không tìm thấy khoản phụ thu cần xóa.", 404);
+    }
+    await tx.extraCharge.delete({ where: { id: chargeId } });
+    await recalculateBookingTotal(tx, bookingId);
+    return tx.booking.findUnique({
+      where: { id: bookingId },
+      include: bookingDetailInclude,
+    });
+  });
+}
+
 export async function addPayment(
   bookingId: string,
   input: { amount: number; method: PaymentMethod; note?: string | null }
@@ -413,15 +591,87 @@ export async function addPayment(
       },
     });
 
-    await tx.booking.update({
-      where: { id: bookingId },
-      data: { paidAmount: { increment: input.amount } },
-    });
+    await recalculateBookingPaidAmount(tx, bookingId);
 
     return tx.booking.findUnique({
       where: { id: bookingId },
       include: bookingDetailInclude,
     });
+  });
+}
+
+export async function updatePayment(
+  bookingId: string,
+  paymentId: string,
+  input: { amount?: number; method?: PaymentMethod; note?: string | null }
+) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.payment.findFirst({
+      where: { id: paymentId, bookingId },
+    });
+    if (!existing) {
+      throw new BookingError("Không tìm thấy giao dịch thanh toán cần sửa.", 404);
+    }
+
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        amount: input.amount ?? existing.amount,
+        method: input.method ?? existing.method,
+        note: input.note !== undefined ? input.note || null : existing.note,
+      },
+    });
+
+    await recalculateBookingPaidAmount(tx, bookingId);
+    return tx.booking.findUnique({
+      where: { id: bookingId },
+      include: bookingDetailInclude,
+    });
+  });
+}
+
+export async function deletePayment(bookingId: string, paymentId: string) {
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.payment.findFirst({
+      where: { id: paymentId, bookingId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new BookingError("Không tìm thấy giao dịch thanh toán cần xóa.", 404);
+    }
+
+    await tx.payment.delete({ where: { id: paymentId } });
+    await recalculateBookingPaidAmount(tx, bookingId);
+    return tx.booking.findUnique({
+      where: { id: bookingId },
+      include: bookingDetailInclude,
+    });
+  });
+}
+
+export async function searchGuests(query: string) {
+  const q = query.trim();
+  if (!q) return [];
+  return prisma.guest.findMany({
+    where: {
+      fullName: { not: DEFAULT_OTA_GUEST_NAME },
+      OR: [
+        { fullName: { contains: q, mode: "insensitive" } },
+        { phone: { contains: q, mode: "insensitive" } },
+        { idNumber: { contains: q, mode: "insensitive" } },
+      ],
+    },
+    select: {
+      id: true,
+      fullName: true,
+      phone: true,
+      email: true,
+      idNumber: true,
+      nationality: true,
+      _count: { select: { bookings: true } },
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 8,
   });
 }
 

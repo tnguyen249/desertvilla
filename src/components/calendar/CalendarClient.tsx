@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { QuickBookingModal } from "@/components/calendar/QuickBookingModal";
 import { BookingDetailDrawer } from "@/components/calendar/BookingDetailDrawer";
 import { OverbookingAlertBell } from "@/components/ota/OverbookingAlertBell";
+import { AppShell } from "@/components/layout/AppShell";
 
 function addDaysStr(dateStr: string, offset: number): string {
   const [y, m, d] = dateStr.split("-").map(Number);
@@ -157,7 +158,8 @@ export function CalendarClient() {
   const totalGridWidth = stickyWidth + colWidth * days;
 
   return (
-    <div className="min-h-screen bg-background">
+    <AppShell>
+      <div className="min-h-screen bg-background">
       {/* Header ứng dụng */}
       <header className="sticky top-0 z-30 border-b bg-card/95 backdrop-blur print:hidden">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3">
@@ -562,5 +564,6 @@ export function CalendarClient() {
         onRefreshCalendar={fetchCalendar}
       />
     </div>
+    </AppShell>
   );
 }

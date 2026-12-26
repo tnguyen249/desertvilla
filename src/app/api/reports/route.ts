@@ -41,8 +41,10 @@ function countNightsInPeriod(
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const range = searchParams.get("range") === "month" ? "month" : "week";
-    const totalDays = range === "month" ? 30 : 7;
+    const rawRange = searchParams.get("range");
+    const range: "day" | "week" | "month" =
+      rawRange === "day" ? "day" : rawRange === "month" ? "month" : "week";
+    const totalDays = range === "day" ? 1 : range === "month" ? 30 : 7;
 
     const todayStr = getTodayVnDateString();
     const startStr = addDaysToDateString(todayStr, -(totalDays - 1));
@@ -91,6 +93,7 @@ export async function GET(request: NextRequest) {
         select: {
           amount: true,
           method: true,
+          paidAt: true,
         },
       }),
     ]);
@@ -173,18 +176,67 @@ export async function GET(request: NextRequest) {
 
     const totalRevenue = roomRevenue + extraChargeRevenue;
 
-    // 3. Doanh thu thực thu theo Payment.paidAt (Cash-basis)
+    // 3. Doanh thu thực thu theo Payment.paidAt (Cash-basis - khách thanh toán trước khi nhận phòng)
     const collectedByMethod: Record<PaymentMethod, number> = {
       CASH: 0,
       BANK_TRANSFER: 0,
       CARD: 0,
       OTA_COLLECT: 0,
     };
+    const dailyCollectedMap = new Map<
+      string,
+      {
+        collectedAmount: number;
+        cashAmount: number;
+        bankTransferAmount: number;
+        cardAmount: number;
+        otaCollectAmount: number;
+        paymentCount: number;
+      }
+    >();
     let totalCollected = 0;
     for (const p of periodPayments) {
       collectedByMethod[p.method] += p.amount;
       totalCollected += p.amount;
+
+      const payDateStr = formatInTimeZone(p.paidAt, APP_TIMEZONE, "yyyy-MM-dd");
+      const entry = dailyCollectedMap.get(payDateStr) ?? {
+        collectedAmount: 0,
+        cashAmount: 0,
+        bankTransferAmount: 0,
+        cardAmount: 0,
+        otaCollectAmount: 0,
+        paymentCount: 0,
+      };
+      entry.collectedAmount += p.amount;
+      entry.paymentCount += 1;
+      if (p.method === PaymentMethod.CASH) entry.cashAmount += p.amount;
+      else if (p.method === PaymentMethod.BANK_TRANSFER)
+        entry.bankTransferAmount += p.amount;
+      else if (p.method === PaymentMethod.CARD) entry.cardAmount += p.amount;
+      else if (p.method === PaymentMethod.OTA_COLLECT)
+        entry.otaCollectAmount += p.amount;
+      dailyCollectedMap.set(payDateStr, entry);
     }
+
+    const dailyRevenueSeries = occupancySeries.map((pt) => {
+      const collected = dailyCollectedMap.get(pt.dateStr) ?? {
+        collectedAmount: 0,
+        cashAmount: 0,
+        bankTransferAmount: 0,
+        cardAmount: 0,
+        otaCollectAmount: 0,
+        paymentCount: 0,
+      };
+      return {
+        dateStr: pt.dateStr,
+        label: pt.label,
+        fullDate: pt.fullDate,
+        occupied: pt.occupied,
+        occupancyRate: pt.occupancyRate,
+        ...collected,
+      };
+    });
 
     const revenueBySource = (Object.keys(revenueMap) as BookingSource[]).map(
       (source) => ({
@@ -248,10 +300,12 @@ export async function GET(request: NextRequest) {
       roomRevenue,
       extraChargeRevenue,
       totalCollected,
+      totalPaymentCount: periodPayments.length,
       collectedByMethod,
       directGroupRevenue,
       otaGroupRevenue,
       occupancySeries,
+      dailyRevenueSeries,
       revenueBySource,
       forecast7Days,
     });

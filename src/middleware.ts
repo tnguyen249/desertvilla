@@ -18,6 +18,7 @@ const PRIVILEGED_PAGE_PREFIXES = [
 ];
 const PRIVILEGED_API_PREFIXES = [
   "/api/reports",
+  "/api/exports/room-revenue",
   "/api/ota/rooms",
   "/api/ota/feeds",
   "/api/ota/sync",

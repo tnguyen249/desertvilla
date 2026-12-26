@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   BarChart3,
   CalendarDays,
+  Download,
   Home,
   RefreshCw,
   TrendingUp,
@@ -43,8 +44,22 @@ interface ForecastDay {
   isToday: boolean;
 }
 
+interface DailyRevenuePoint {
+  dateStr: string;
+  label: string;
+  fullDate: string;
+  occupied: number;
+  occupancyRate: number;
+  collectedAmount: number;
+  cashAmount: number;
+  bankTransferAmount: number;
+  cardAmount: number;
+  otaCollectAmount: number;
+  paymentCount: number;
+}
+
 interface ReportsDTO {
-  range: "week" | "month";
+  range: "day" | "week" | "month";
   totalRoomsCount: number;
   sellableRoomsCount: number;
   averageOccupancy: number;
@@ -52,10 +67,12 @@ interface ReportsDTO {
   roomRevenue?: number;
   extraChargeRevenue?: number;
   totalCollected: number;
+  totalPaymentCount?: number;
   collectedByMethod?: Record<PaymentMethod, number>;
   directGroupRevenue: number;
   otaGroupRevenue: number;
   occupancySeries: OccupancyPoint[];
+  dailyRevenueSeries?: DailyRevenuePoint[];
   revenueBySource: SourceRevenue[];
   forecast7Days: ForecastDay[];
 }
@@ -69,7 +86,7 @@ const SOURCE_BAR_COLORS: Record<BookingSource, string> = {
 };
 
 export function ReportsClient() {
-  const [range, setRange] = useState<"week" | "month">("week");
+  const [range, setRange] = useState<"day" | "week" | "month">("week");
   const [data, setData] = useState<ReportsDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +152,18 @@ export function ReportsClient() {
             <div className="flex rounded-md border bg-secondary/40 p-0.5">
               <button
                 type="button"
+                onClick={() => setRange("day")}
+                className={cn(
+                  "rounded px-3 py-1.5 text-sm font-medium",
+                  range === "day"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                Theo ngày
+              </button>
+              <button
+                type="button"
                 onClick={() => setRange("week")}
                 className={cn(
                   "rounded px-3 py-1.5 text-sm font-medium",
@@ -158,6 +187,14 @@ export function ReportsClient() {
                 30 ngày
               </button>
             </div>
+
+            <a
+              href={`/api/exports/room-revenue?range=${range}`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-100"
+            >
+              <Download className="h-4 w-4" />
+              <span>Xuất CSV</span>
+            </a>
 
             <Link
               href="/calendar"
@@ -228,22 +265,15 @@ export function ReportsClient() {
 
               <div className="rounded-xl border bg-card p-4 shadow-sm">
                 <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-                  <span>Thực thu trong kỳ (theo ngày thu)</span>
+                  <span>Thực thu tiền phòng</span>
                   <Wallet className="h-4 w-4 text-emerald-600" />
                 </div>
                 <div className="mt-2 text-2xl font-bold text-emerald-700">
                   {formatCurrency(data.totalCollected)}
                 </div>
-                {data.collectedByMethod ? (
-                  <p className="mt-1 text-[11px] text-muted-foreground">
-                    TM: {formatCurrency(data.collectedByMethod.CASH)} • CK:{" "}
-                    {formatCurrency(data.collectedByMethod.BANK_TRANSFER)}
-                  </p>
-                ) : (
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Tính theo ngày giao dịch thanh toán
-                  </p>
-                )}
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {data.totalPaymentCount ?? 0} giao dịch • Khách thanh toán trước khi nhận phòng
+                </p>
               </div>
 
               <div className="rounded-xl border bg-card p-4 shadow-sm">
@@ -297,7 +327,13 @@ export function ReportsClient() {
             <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-5">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-base font-semibold">
-                  Biểu đồ công suất phòng ({range === "week" ? "7 ngày" : "30 ngày"})
+                  Biểu đồ công suất phòng (
+                  {range === "day"
+                    ? "Hôm nay"
+                    : range === "week"
+                      ? "7 ngày"
+                      : "30 ngày"}
+                  )
                 </h2>
                 <span className="text-xs text-muted-foreground">Đơn vị: %</span>
               </div>
@@ -337,6 +373,110 @@ export function ReportsClient() {
                 </div>
               </div>
             </section>
+
+            {/* Bảng thống kê doanh thu tiền phòng theo ngày (thực thu khi nhận phòng) */}
+            {data.dailyRevenueSeries && data.dailyRevenueSeries.length > 0 && (
+              <section className="overflow-hidden rounded-xl border bg-card shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3.5 sm:px-5">
+                  <div>
+                    <h2 className="text-base font-semibold">
+                      Thống kê doanh thu tiền phòng theo{" "}
+                      {range === "day"
+                        ? "ngày"
+                        : range === "week"
+                          ? "tuần (7 ngày)"
+                          : "tháng (30 ngày)"}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      Tính theo ngày khách thanh toán trước khi nhận phòng
+                    </p>
+                  </div>
+                  <a
+                    href={`/api/exports/room-revenue?range=${range}`}
+                    className="inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Tải file CSV
+                  </a>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[680px] text-left text-sm">
+                    <thead className="border-b bg-secondary/50 text-xs uppercase text-muted-foreground">
+                      <tr>
+                        <th className="px-4 py-2.5">Ngày</th>
+                        <th className="px-3 py-2.5 text-center">Số GD</th>
+                        <th className="px-3 py-2.5 text-right">Tiền mặt</th>
+                        <th className="px-3 py-2.5 text-right">Chuyển khoản</th>
+                        <th className="px-3 py-2.5 text-right">Thẻ</th>
+                        <th className="px-3 py-2.5 text-right">Thu hộ OTA</th>
+                        <th className="px-4 py-2.5 text-right">Tổng thực thu</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {data.dailyRevenueSeries.map((row) => (
+                        <tr
+                          key={row.dateStr}
+                          className={cn(
+                            row.collectedAmount > 0
+                              ? "bg-card"
+                              : "text-muted-foreground"
+                          )}
+                        >
+                          <td className="px-4 py-2.5 font-medium text-foreground">
+                            {row.fullDate}
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            {row.paymentCount}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            {formatCurrency(row.cashAmount)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            {formatCurrency(row.bankTransferAmount)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            {formatCurrency(row.cardAmount)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            {formatCurrency(row.otaCollectAmount)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-semibold text-emerald-700">
+                            {formatCurrency(row.collectedAmount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t-2 bg-secondary/40 font-semibold">
+                      <tr>
+                        <td className="px-4 py-2.5">Tổng cộng</td>
+                        <td className="px-3 py-2.5 text-center">
+                          {data.totalPaymentCount ?? 0}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          {formatCurrency(data.collectedByMethod?.CASH ?? 0)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          {formatCurrency(
+                            data.collectedByMethod?.BANK_TRANSFER ?? 0
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          {formatCurrency(data.collectedByMethod?.CARD ?? 0)}
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          {formatCurrency(
+                            data.collectedByMethod?.OTA_COLLECT ?? 0
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-emerald-700">
+                          {formatCurrency(data.totalCollected)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </section>
+            )}
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               {/* Doanh thu theo nguồn */}

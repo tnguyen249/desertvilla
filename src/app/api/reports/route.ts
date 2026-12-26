@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   BookingSource,
   BookingStatus,
+  CashDirection,
   HousekeepingStatus,
   PaymentMethod,
 } from "@prisma/client";
@@ -12,6 +13,7 @@ import {
   addDaysToDateString,
   getTodayVnDateString,
 } from "@/services/booking.service";
+import { getDaily17hCutoffWindow } from "@/lib/business-day";
 
 /**
  * Đếm số đêm lưu trú của 1 đơn đặt phòng nằm trong đoạn ngày [periodStartStr, periodEndInclusiveStr]
@@ -41,59 +43,154 @@ function countNightsInPeriod(
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const range = searchParams.get("range") === "month" ? "month" : "week";
-    const totalDays = range === "month" ? 30 : 7;
+    const rawRange = searchParams.get("range");
+    const range: "daily17" | "week" | "month" =
+      rawRange === "month"
+        ? "month"
+        : rawRange === "daily17"
+          ? "daily17"
+          : "week";
 
     const todayStr = getTodayVnDateString();
-    const startStr = addDaysToDateString(todayStr, -(totalDays - 1));
+    const cutoff = getDaily17hCutoffWindow(searchParams.get("date"));
+    const anchorDateStr = range === "daily17" ? cutoff.reportDateStr : todayStr;
+    const totalDays = range === "month" ? 30 : range === "daily17" ? 1 : 7;
+
+    const startStr =
+      range === "daily17"
+        ? cutoff.reportDateStr
+        : addDaysToDateString(todayStr, -(totalDays - 1));
     const forecastEndStr = addDaysToDateString(todayStr, 7);
 
-    const periodStart = fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
-    const periodEnd = fromZonedTime(`${todayStr}T23:59:59.999`, APP_TIMEZONE);
-    const queryEnd = fromZonedTime(`${forecastEndStr}T23:59:59`, APP_TIMEZONE);
+    const periodStart =
+      range === "daily17"
+        ? cutoff.windowStart
+        : fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
+    const periodEnd =
+      range === "daily17"
+        ? cutoff.windowEnd
+        : fromZonedTime(`${todayStr}T23:59:59.999`, APP_TIMEZONE);
 
-    const [rooms, bookings, periodPayments] = await Promise.all([
-      prisma.room.findMany({
-        select: { id: true, housekeepingStatus: true },
-      }),
-      prisma.booking.findMany({
-        where: {
-          status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
-          checkIn: { lt: queryEnd },
-          checkOut: { gt: periodStart },
-        },
-        select: {
-          id: true,
-          roomId: true,
-          checkIn: true,
-          checkOut: true,
-          roomPrice: true,
-          totalAmount: true,
-          paidAmount: true,
-          source: true,
-          status: true,
-          extraCharges: {
-            where: {
-              createdAt: { gte: periodStart, lte: periodEnd },
+    const bookingQueryStart = fromZonedTime(
+      `${startStr < todayStr ? startStr : todayStr}T00:00:00`,
+      APP_TIMEZONE
+    );
+    const queryEnd = fromZonedTime(
+      `${forecastEndStr > anchorDateStr ? forecastEndStr : addDaysToDateString(anchorDateStr, 1)}T23:59:59`,
+      APP_TIMEZONE
+    );
+
+    // Dùng nửa khoảng [windowStart, windowEnd) cho chế độ chốt 17:00 để không bao giờ trùng hay sót giao dịch đúng 17:00:00
+    const paymentWhere =
+      range === "daily17"
+        ? {
+            paidAt: { gte: periodStart, lt: periodEnd },
+            booking: {
+              status: {
+                notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW],
+              },
             },
-            select: { totalPrice: true },
-          },
-        },
-      }),
-      // Doanh thu thực thu theo ngày thanh toán Payment.paidAt (Cash-basis)
-      prisma.payment.findMany({
-        where: {
-          paidAt: { gte: periodStart, lte: periodEnd },
-          booking: {
+          }
+        : {
+            paidAt: { gte: periodStart, lte: periodEnd },
+            booking: {
+              status: {
+                notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW],
+              },
+            },
+          };
+
+    const extraChargeWhere =
+      range === "daily17"
+        ? { createdAt: { gte: periodStart, lt: periodEnd } }
+        : { createdAt: { gte: periodStart, lte: periodEnd } };
+
+    const [rooms, bookings, periodPayments, cashTransactions, inHouseBookings] =
+      await Promise.all([
+        prisma.room.findMany({
+          select: { id: true, housekeepingStatus: true },
+        }),
+        prisma.booking.findMany({
+          where: {
             status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
+            checkIn: { lt: queryEnd },
+            checkOut: { gt: bookingQueryStart },
           },
-        },
-        select: {
-          amount: true,
-          method: true,
-        },
-      }),
-    ]);
+          select: {
+            id: true,
+            bookingCode: true,
+            roomId: true,
+            room: {
+              select: {
+                roomNumber: true,
+                roomType: { select: { name: true } },
+              },
+            },
+            guest: {
+              select: { fullName: true, phone: true },
+            },
+            checkIn: true,
+            checkOut: true,
+            roomPrice: true,
+            totalAmount: true,
+            paidAmount: true,
+            source: true,
+            status: true,
+            extraCharges: {
+              where: extraChargeWhere,
+              select: { totalPrice: true },
+            },
+          },
+        }),
+        prisma.payment.findMany({
+          where: paymentWhere,
+          include: {
+            booking: {
+              select: {
+                id: true,
+                bookingCode: true,
+                source: true,
+                status: true,
+                totalAmount: true,
+                paidAmount: true,
+                checkIn: true,
+                checkOut: true,
+                room: {
+                  select: {
+                    roomNumber: true,
+                    roomType: { select: { name: true } },
+                  },
+                },
+                guest: { select: { fullName: true } },
+              },
+            },
+          },
+          orderBy: { paidAt: "desc" },
+        }),
+        range === "daily17"
+          ? prisma.cashTransaction.findMany({
+              where: { occurredAt: { gte: periodStart, lt: periodEnd } },
+              select: { direction: true, amount: true, method: true },
+            })
+          : Promise.resolve([]),
+        range === "daily17"
+          ? prisma.booking.findMany({
+              where: { status: BookingStatus.CHECKED_IN },
+              select: {
+                id: true,
+                bookingCode: true,
+                checkIn: true,
+                checkOut: true,
+                totalAmount: true,
+                paidAmount: true,
+                source: true,
+                room: { select: { roomNumber: true } },
+                guest: { select: { fullName: true, phone: true } },
+              },
+              orderBy: { room: { roomNumber: "asc" } },
+            })
+          : Promise.resolve([]),
+      ]);
 
     const sellableRoomsCount = Math.max(
       1,
@@ -102,9 +199,13 @@ export async function GET(request: NextRequest) {
     );
     const totalRoomsCount = rooms.length;
 
-    // 1. Biểu đồ công suất phòng (Occupancy Rate %) theo tuần/tháng vừa qua
-    const occupancySeries = Array.from({ length: totalDays }, (_, idx) => {
-      const dateStr = addDaysToDateString(startStr, idx);
+    // 1. Biểu đồ công suất phòng (%)
+    const seriesLength = range === "daily17" ? 7 : totalDays;
+    const seriesStartStr =
+      range === "daily17" ? addDaysToDateString(anchorDateStr, -6) : startStr;
+
+    const occupancySeries = Array.from({ length: seriesLength }, (_, idx) => {
+      const dateStr = addDaysToDateString(seriesStartStr, idx);
       const dayIn = fromZonedTime(`${dateStr}T14:00:00`, APP_TIMEZONE);
       const nextDateStr = addDaysToDateString(dateStr, 1);
       const dayOut = fromZonedTime(`${nextDateStr}T12:00:00`, APP_TIMEZONE);
@@ -129,15 +230,22 @@ export async function GET(request: NextRequest) {
     });
 
     const averageOccupancy =
-      occupancySeries.length > 0
-        ? Math.round(
-            occupancySeries.reduce((sum, item) => sum + item.occupancyRate, 0) /
-              occupancySeries.length
-          )
-        : 0;
+      range === "daily17"
+        ? (occupancySeries[occupancySeries.length - 1]?.occupancyRate ?? 0)
+        : occupancySeries.length > 0
+          ? Math.round(
+              occupancySeries.reduce((sum, item) => sum + item.occupancyRate, 0) /
+                occupancySeries.length
+            )
+          : 0;
 
-    // 2. Doanh thu phòng phân bổ theo số đêm thực tế trong kỳ + phụ thu phát sinh trong kỳ (Accrual)
-    const revenueMap: Record<BookingSource, { revenue: number; count: number; nights: number }> = {
+    // 2. Doanh thu theo nguồn
+    // - Ở chế độ daily17: tổng hợp theo Thực thu thực tế (Payment.paidAt trong [17:00 hôm qua, 17:00 hôm nay))
+    // - Ở chế độ week/month: tổng hợp theo phân bổ số đêm + phụ thu (Accrual)
+    const revenueMap: Record<
+      BookingSource,
+      { revenue: number; count: number; nights: number }
+    > = {
       DIRECT: { revenue: 0, count: 0, nights: 0 },
       BOOKING_COM: { revenue: 0, count: 0, nights: 0 },
       AGODA: { revenue: 0, count: 0, nights: 0 },
@@ -153,7 +261,7 @@ export async function GET(request: NextRequest) {
         b.checkIn,
         b.checkOut,
         startStr,
-        todayStr
+        anchorDateStr
       );
       const extraInPeriod = b.extraCharges.reduce(
         (sum, c) => sum + c.totalPrice,
@@ -162,16 +270,17 @@ export async function GET(request: NextRequest) {
 
       if (nightsInPeriod > 0 || extraInPeriod > 0) {
         const bookingRoomRev = nightsInPeriod * b.roomPrice;
-        const bookingTotalRev = bookingRoomRev + extraInPeriod;
-        revenueMap[b.source].revenue += bookingTotalRev;
-        revenueMap[b.source].nights += nightsInPeriod;
-        revenueMap[b.source].count += 1;
         roomRevenue += bookingRoomRev;
         extraChargeRevenue += extraInPeriod;
+
+        if (range !== "daily17") {
+          const bookingTotalRev = bookingRoomRev + extraInPeriod;
+          revenueMap[b.source].revenue += bookingTotalRev;
+          revenueMap[b.source].nights += nightsInPeriod;
+          revenueMap[b.source].count += 1;
+        }
       }
     }
-
-    const totalRevenue = roomRevenue + extraChargeRevenue;
 
     // 3. Doanh thu thực thu theo Payment.paidAt (Cash-basis)
     const collectedByMethod: Record<PaymentMethod, number> = {
@@ -181,10 +290,33 @@ export async function GET(request: NextRequest) {
       OTA_COLLECT: 0,
     };
     let totalCollected = 0;
+    const paidBookingSetBySource: Record<BookingSource, Set<string>> = {
+      DIRECT: new Set(),
+      BOOKING_COM: new Set(),
+      AGODA: new Set(),
+      WALK_IN: new Set(),
+      FACEBOOK: new Set(),
+    };
+
     for (const p of periodPayments) {
       collectedByMethod[p.method] += p.amount;
       totalCollected += p.amount;
+
+      if (range === "daily17") {
+        const src = p.booking.source;
+        revenueMap[src].revenue += p.amount;
+        paidBookingSetBySource[src].add(p.booking.id);
+      }
     }
+
+    if (range === "daily17") {
+      (Object.keys(revenueMap) as BookingSource[]).forEach((src) => {
+        revenueMap[src].count = paidBookingSetBySource[src].size;
+      });
+    }
+
+    const totalRevenue =
+      range === "daily17" ? totalCollected : roomRevenue + extraChargeRevenue;
 
     const revenueBySource = (Object.keys(revenueMap) as BookingSource[]).map(
       (source) => ({
@@ -206,7 +338,7 @@ export async function GET(request: NextRequest) {
     const otaGroupRevenue =
       revenueMap.BOOKING_COM.revenue + revenueMap.AGODA.revenue;
 
-    // 4. Bảng dự báo số phòng trống 7 ngày tới (kể từ hôm nay)
+    // 4. Dự báo 7 ngày tới
     const forecast7Days = Array.from({ length: 7 }, (_, idx) => {
       const dateStr = addDaysToDateString(todayStr, idx);
       const dayIn = fromZonedTime(`${dateStr}T14:00:00`, APP_TIMEZONE);
@@ -237,6 +369,109 @@ export async function GET(request: NextRequest) {
       };
     });
 
+    // 5. Dữ liệu chuyên biệt cho Báo cáo chốt 17:00 hàng ngày
+    let dailyCutoff = undefined;
+    if (range === "daily17") {
+      let otherIncomeTotal = 0;
+      let expenseTotal = 0;
+      for (const t of cashTransactions) {
+        if (t.direction === CashDirection.INCOME) otherIncomeTotal += t.amount;
+        else expenseTotal += t.amount;
+      }
+
+      const unpaidInHouse = inHouseBookings
+        .filter((b) => b.totalAmount > b.paidAmount)
+        .map((b) => ({
+          id: b.id,
+          bookingCode: b.bookingCode,
+          roomNumber: b.room.roomNumber,
+          guestName: b.guest.fullName,
+          guestPhone: b.guest.phone,
+          checkIn: b.checkIn,
+          checkOut: b.checkOut,
+          totalAmount: b.totalAmount,
+          paidAmount: b.paidAmount,
+          remainingAmount: b.totalAmount - b.paidAmount,
+          source: b.source,
+        }));
+
+      const pendingArrivals = bookings
+        .filter(
+          (b) =>
+            b.status === BookingStatus.CONFIRMED &&
+            formatInTimeZone(b.checkIn, APP_TIMEZONE, "yyyy-MM-dd") ===
+              cutoff.reportDateStr
+        )
+        .map((b) => ({
+          id: b.id,
+          bookingCode: b.bookingCode,
+          roomNumber: b.room.roomNumber,
+          guestName: b.guest.fullName,
+          guestPhone: b.guest.phone,
+          totalAmount: b.totalAmount,
+          paidAmount: b.paidAmount,
+          remainingAmount: Math.max(0, b.totalAmount - b.paidAmount),
+          source: b.source,
+        }));
+
+      const dayIn = fromZonedTime(
+        `${cutoff.reportDateStr}T14:00:00`,
+        APP_TIMEZONE
+      );
+      const dayOut = fromZonedTime(
+        `${addDaysToDateString(cutoff.reportDateStr, 1)}T12:00:00`,
+        APP_TIMEZONE
+      );
+      const checkedInRoomIds = new Set<string>();
+      const pendingRoomIds = new Set<string>();
+      for (const b of bookings) {
+        if (b.checkIn < dayOut && b.checkOut > dayIn) {
+          if (
+            b.status === BookingStatus.CHECKED_IN ||
+            b.status === BookingStatus.CHECKED_OUT
+          ) {
+            checkedInRoomIds.add(b.roomId);
+          } else if (b.status === BookingStatus.CONFIRMED) {
+            pendingRoomIds.add(b.roomId);
+          }
+        }
+      }
+
+      const paymentEntries = periodPayments.map((p) => ({
+        id: p.id,
+        paidAt: p.paidAt,
+        amount: p.amount,
+        method: p.method,
+        note: p.note,
+        bookingId: p.booking.id,
+        bookingCode: p.booking.bookingCode,
+        roomNumber: p.booking.room.roomNumber,
+        roomTypeName: p.booking.room.roomType.name,
+        guestName: p.booking.guest.fullName,
+        source: p.booking.source,
+        status: p.booking.status,
+        totalAmount: p.booking.totalAmount,
+        paidAmount: p.booking.paidAmount,
+      }));
+
+      dailyCutoff = {
+        reportDateStr: cutoff.reportDateStr,
+        windowStartIso: cutoff.windowStart.toISOString(),
+        windowEndIso: cutoff.windowEnd.toISOString(),
+        windowStartLabel: cutoff.windowStartLabel,
+        windowEndLabel: cutoff.windowEndLabel,
+        cutoffHour: cutoff.cutoffHour,
+        otherIncomeTotal,
+        expenseTotal,
+        netCashTotal: totalCollected + otherIncomeTotal - expenseTotal,
+        checkedInRoomsCount: checkedInRoomIds.size,
+        pendingRoomsCount: pendingRoomIds.size,
+        paymentEntries,
+        unpaidInHouse,
+        pendingArrivals,
+      };
+    }
+
     return NextResponse.json({
       range,
       startDate: startStr,
@@ -254,6 +489,7 @@ export async function GET(request: NextRequest) {
       occupancySeries,
       revenueBySource,
       forecast7Days,
+      dailyCutoff,
     });
   } catch (error) {
     console.error("Lỗi tạo báo cáo:", error);

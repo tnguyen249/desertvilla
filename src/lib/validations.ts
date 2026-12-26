@@ -87,6 +87,16 @@ export const updateBookingSchema = z.object({
       notes: z.string().trim().optional().nullable(),
     })
     .optional(),
+  checkInPayment: z
+    .object({
+      amount: z.coerce
+        .number()
+        .int()
+        .min(1, "Số tiền thanh toán khi nhận phòng phải lớn hơn 0."),
+      method: paymentMethodSchema.default("CASH"),
+      note: z.string().trim().optional().nullable(),
+    })
+    .optional(),
 });
 
 export const updateGuestSchema = z.object({

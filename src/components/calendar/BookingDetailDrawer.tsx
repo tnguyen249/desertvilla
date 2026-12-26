@@ -34,6 +34,7 @@ import {
 } from "@/lib/format";
 import { buildVietQrUrl, getVietQrConfig } from "@/lib/vietqr";
 import { cn } from "@/lib/utils";
+import { CheckInPaymentModal } from "@/components/calendar/CheckInPaymentModal";
 
 interface BookingDetailDrawerProps {
   booking: BookingDTO | null;
@@ -61,6 +62,7 @@ export function BookingDetailDrawer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [checkInModalOpen, setCheckInModalOpen] = useState(false);
 
   // Form sửa thông tin phòng & khách lưu trú
   const [roomId, setRoomId] = useState("");
@@ -538,13 +540,17 @@ export function BookingDetailDrawer({
               <button
                 type="button"
                 disabled={saving}
-                onClick={() =>
-                  handleStatusChange("CHECKED_IN", "Khách đã nhận phòng.")
-                }
+                onClick={() => {
+                  if (remainingAmount > 0) {
+                    setCheckInModalOpen(true);
+                  } else {
+                    handleStatusChange("CHECKED_IN", "Khách đã nhận phòng.");
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-md bg-orange-500 px-3 py-2 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-60"
               >
                 <LogIn className="h-4 w-4" />
-                Nhận phòng
+                {remainingAmount > 0 ? "Nhận phòng & Thu tiền" : "Nhận phòng"}
               </button>
             )}
 
@@ -1185,6 +1191,18 @@ export function BookingDetailDrawer({
           </div>
         </div>
       </div>
+
+      <CheckInPaymentModal
+        booking={checkInModalOpen ? booking : null}
+        onClose={() => setCheckInModalOpen(false)}
+        onSuccess={(updated, msg) => {
+          setCheckInModalOpen(false);
+          onUpdated(updated);
+          onRefreshCalendar();
+          setPaymentAmount(Math.max(0, updated.totalAmount - updated.paidAmount));
+          setNotice(msg);
+        }}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { BookingStatus, CashDirection, PaymentMethod } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createShiftHandoverSchema } from "@/lib/validations";
+import { parseVnDateTimeInput } from "@/lib/business-day";
 
 export async function GET() {
   try {
@@ -30,11 +31,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const openedAt = new Date(parsed.data.openedAt);
+    const openedAt = parseVnDateTimeInput(parsed.data.openedAt);
     const closedAt = new Date();
     if (Number.isNaN(openedAt.getTime())) {
       return NextResponse.json(
         { error: "Thời gian bắt đầu ca không hợp lệ." },
+        { status: 400 }
+      );
+    }
+    if (openedAt > closedAt) {
+      return NextResponse.json(
+        { error: "Thời gian bắt đầu ca không được lớn hơn thời điểm chốt ca hiện tại." },
         { status: 400 }
       );
     }
@@ -49,12 +56,12 @@ export async function POST(request: NextRequest) {
         },
         select: { amount: true, method: true },
       }),
+      // Lấy tất cả phương thức thanh toán của phiếu thu/chi trong ca (không bỏ sót chuyển khoản/thẻ)
       prisma.cashTransaction.findMany({
         where: {
           occurredAt: { gte: openedAt, lte: closedAt },
-          method: PaymentMethod.CASH,
         },
-        select: { direction: true, amount: true },
+        select: { direction: true, amount: true, method: true },
       }),
     ]);
 
@@ -71,8 +78,8 @@ export async function POST(request: NextRequest) {
     let expenseCashTotal = 0;
     for (const t of cashTransactions) {
       if (t.direction === CashDirection.INCOME) {
-        totals.CASH += t.amount;
-      } else {
+        totals[t.method] += t.amount;
+      } else if (t.method === PaymentMethod.CASH) {
         expenseCashTotal += t.amount;
       }
     }

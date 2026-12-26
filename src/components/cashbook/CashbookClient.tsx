@@ -5,6 +5,7 @@ import {
   ArrowDownCircle,
   ArrowUpCircle,
   ClipboardList,
+  Clock,
   Download,
   Plus,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
 import type { CashDirection, PaymentMethod } from "@prisma/client";
 import { PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { formatCurrency, formatDateTime } from "@/lib/format";
+import { getDefaultCutoffStartLocalValue } from "@/lib/business-day";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 
@@ -58,7 +60,8 @@ interface ShiftHandoverDTO {
 }
 
 interface CashbookResponse {
-  range: "today" | "month";
+  range: "daily17" | "today" | "month";
+  windowLabel?: string;
   summary: {
     bookingIncomeTotal: number;
     otherIncomeTotal: number;
@@ -90,14 +93,8 @@ const INCOME_PRESETS = [
   "Thu khác",
 ];
 
-function getDefaultShiftStartIso(): string {
-  const now = new Date();
-  const start = new Date(now.getTime() - 8 * 60 * 60 * 1000);
-  return start.toISOString().slice(0, 16);
-}
-
 export function CashbookClient() {
-  const [range, setRange] = useState<"today" | "month">("today");
+  const [range, setRange] = useState<"daily17" | "today" | "month">("daily17");
   const [data, setData] = useState<CashbookResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -111,10 +108,10 @@ export function CashbookClient() {
   const [method, setMethod] = useState<PaymentMethod>("CASH");
   const [note, setNote] = useState("");
 
-  // Form chốt ca
-  const [shiftName, setShiftName] = useState("Ca sáng");
+  // Form chốt ca (mặc định đúng 17:00 hôm qua theo giờ Việt Nam Asia/Ho_Chi_Minh)
+  const [shiftName, setShiftName] = useState("Chốt 17:00 hàng ngày");
   const [staffName, setStaffName] = useState("");
-  const [openedAt, setOpenedAt] = useState(getDefaultShiftStartIso);
+  const [openedAt, setOpenedAt] = useState(getDefaultCutoffStartLocalValue);
   const [openingCash, setOpeningCash] = useState(0);
   const [closingCash, setClosingCash] = useState(0);
   const [shiftNote, setShiftNote] = useState("");
@@ -207,7 +204,7 @@ export function CashbookClient() {
         body: JSON.stringify({
           shiftName,
           staffName,
-          openedAt: new Date(openedAt).toISOString(),
+          openedAt,
           openingCash,
           closingCash,
           note: shiftNote || null,
@@ -241,28 +238,43 @@ export function CashbookClient() {
               Sổ Thu – Chi & Chốt ca lễ tân
             </h1>
             <p className="text-xs text-muted-foreground">
-              Theo dõi dòng tiền thực tế, chi phí vận hành và bàn giao ca theo phương thức thanh toán
+              {data?.windowLabel
+                ? `Chu kỳ đang xem: ${data.windowLabel} (Asia/Ho_Chi_Minh)`
+                : "Theo dõi dòng tiền thực tế, chi phí vận hành và chốt 17:00 hàng ngày"}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex rounded-md border bg-secondary/40 p-0.5">
+              <button
+                type="button"
+                onClick={() => setRange("daily17")}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium sm:text-sm",
+                  range === "daily17"
+                    ? "bg-card text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                <Clock className="h-3.5 w-3.5" />
+                Chốt 17:00
+              </button>
               <button
                 type="button"
                 onClick={() => setRange("today")}
                 className={cn(
-                  "rounded px-3 py-1.5 text-xs font-medium sm:text-sm",
+                  "rounded px-2.5 py-1.5 text-xs font-medium sm:text-sm",
                   range === "today"
                     ? "bg-card text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground"
                 )}
               >
-                Hôm nay
+                0h–24h
               </button>
               <button
                 type="button"
                 onClick={() => setRange("month")}
                 className={cn(
-                  "rounded px-3 py-1.5 text-xs font-medium sm:text-sm",
+                  "rounded px-2.5 py-1.5 text-xs font-medium sm:text-sm",
                   range === "month"
                     ? "bg-card text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground"

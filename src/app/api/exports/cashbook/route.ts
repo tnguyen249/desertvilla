@@ -8,6 +8,7 @@ import {
   addDaysToDateString,
   getTodayVnDateString,
 } from "@/services/booking.service";
+import { getDaily17hCutoffWindow } from "@/lib/business-day";
 
 function escapeCsv(value: unknown): string {
   const str = String(value ?? "");
@@ -20,17 +21,36 @@ function escapeCsv(value: unknown): string {
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const range = searchParams.get("range") === "month" ? "month" : "today";
+    const rawRange = searchParams.get("range");
+    const range: "daily17" | "today" | "month" =
+      rawRange === "month"
+        ? "month"
+        : rawRange === "today"
+          ? "today"
+          : "daily17";
     const todayStr = getTodayVnDateString();
-    const startStr =
-      range === "month" ? addDaysToDateString(todayStr, -29) : todayStr;
-    const startAt = fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
-    const endAt = fromZonedTime(`${todayStr}T23:59:59.999`, APP_TIMEZONE);
+    const cutoff = getDaily17hCutoffWindow(searchParams.get("date"));
+
+    const startAt =
+      range === "daily17"
+        ? cutoff.windowStart
+        : fromZonedTime(
+            `${range === "month" ? addDaysToDateString(todayStr, -29) : todayStr}T00:00:00`,
+            APP_TIMEZONE
+          );
+    const endAt =
+      range === "daily17"
+        ? cutoff.windowEnd
+        : fromZonedTime(`${todayStr}T23:59:59.999`, APP_TIMEZONE);
+    const timeFilter =
+      range === "daily17"
+        ? { gte: startAt, lt: endAt }
+        : { gte: startAt, lte: endAt };
 
     const [payments, transactions] = await Promise.all([
       prisma.payment.findMany({
         where: {
-          paidAt: { gte: startAt, lte: endAt },
+          paidAt: timeFilter,
           booking: {
             status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
           },
@@ -47,7 +67,7 @@ export async function GET(request: NextRequest) {
         orderBy: { paidAt: "asc" },
       }),
       prisma.cashTransaction.findMany({
-        where: { occurredAt: { gte: startAt, lte: endAt } },
+        where: { occurredAt: timeFilter },
         orderBy: { occurredAt: "asc" },
       }),
     ]);

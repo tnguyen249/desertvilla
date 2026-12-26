@@ -54,11 +54,14 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
 
     const updated = await updateBooking(id, parsed.data);
+    const paymentNote = parsed.data.checkInPayment
+      ? ` + Thu khi nhận phòng ${parsed.data.checkInPayment.amount.toLocaleString("vi-VN")} ₫ (${parsed.data.checkInPayment.method})`
+      : "";
     await writeAuditLog({
-      action: "BOOKING_UPDATE",
+      action: parsed.data.checkInPayment ? "BOOKING_CHECKIN_PAY" : "BOOKING_UPDATE",
       entityType: "BOOKING",
       entityId: updated.id,
-      summary: `Cập nhật đơn ${updated.bookingCode} — Phòng ${updated.room.roomNumber} (${updated.status})`,
+      summary: `Cập nhật đơn ${updated.bookingCode} — Phòng ${updated.room.roomNumber} (${updated.status})${paymentNote}`,
     });
     return NextResponse.json(updated);
   } catch (error) {

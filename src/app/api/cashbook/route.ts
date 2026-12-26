@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { BookingStatus, CashDirection, PaymentMethod } from "@prisma/client";
-import { fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { prisma } from "@/lib/prisma";
 import { APP_TIMEZONE } from "@/lib/format";
 import {
@@ -9,27 +9,54 @@ import {
 } from "@/services/booking.service";
 import { createCashTransactionSchema } from "@/lib/validations";
 import { getCurrentUserRole } from "@/lib/auth";
+import { getDaily17hCutoffWindow } from "@/lib/business-day";
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const range = searchParams.get("range") === "month" ? "month" : "today";
+    const rawRange = searchParams.get("range");
+    const range: "daily17" | "today" | "month" =
+      rawRange === "month"
+        ? "month"
+        : rawRange === "today"
+          ? "today"
+          : "daily17";
 
     const todayStr = getTodayVnDateString();
-    const startStr =
-      range === "month" ? addDaysToDateString(todayStr, -29) : todayStr;
-    const startAt = fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
-    const endAt = fromZonedTime(`${todayStr}T23:59:59.999`, APP_TIMEZONE);
+    const cutoff = getDaily17hCutoffWindow(searchParams.get("date"));
 
-    const [transactions, payments, handovers] = await Promise.all([
+    let startAt: Date;
+    let endAt: Date;
+    let startStr: string;
+    let windowLabel: string;
+    const isHalfOpen = range === "daily17";
+
+    if (range === "daily17") {
+      startAt = cutoff.windowStart;
+      endAt = cutoff.windowEnd;
+      startStr = cutoff.reportDateStr;
+      windowLabel = `${cutoff.windowStartLabel} → ${cutoff.windowEndLabel}`;
+    } else {
+      startStr =
+        range === "month" ? addDaysToDateString(todayStr, -29) : todayStr;
+      startAt = fromZonedTime(`${startStr}T00:00:00`, APP_TIMEZONE);
+      endAt = fromZonedTime(`${todayStr}T23:59:59.999`, APP_TIMEZONE);
+      windowLabel = `${formatInTimeZone(startAt, APP_TIMEZONE, "dd/MM/yyyy HH:mm")} → ${formatInTimeZone(endAt, APP_TIMEZONE, "dd/MM/yyyy HH:mm")}`;
+    }
+
+    const occurredFilter = isHalfOpen
+      ? { gte: startAt, lt: endAt }
+      : { gte: startAt, lte: endAt };
+
+    // Không giới hạn take trước khi tính tổng để tránh cắt hụt doanh thu tháng / chu kỳ đông khách
+    const [allTransactions, allPayments, handovers] = await Promise.all([
       prisma.cashTransaction.findMany({
-        where: { occurredAt: { gte: startAt, lte: endAt } },
+        where: { occurredAt: occurredFilter },
         orderBy: { occurredAt: "desc" },
-        take: 100,
       }),
       prisma.payment.findMany({
         where: {
-          paidAt: { gte: startAt, lte: endAt },
+          paidAt: occurredFilter,
           booking: {
             status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
           },
@@ -44,7 +71,6 @@ export async function GET(request: NextRequest) {
           },
         },
         orderBy: { paidAt: "desc" },
-        take: 100,
       }),
       prisma.shiftHandover.findMany({
         orderBy: { closedAt: "desc" },
@@ -59,7 +85,7 @@ export async function GET(request: NextRequest) {
       OTA_COLLECT: 0,
     };
     let bookingIncomeTotal = 0;
-    for (const p of payments) {
+    for (const p of allPayments) {
       bookingIncomeByMethod[p.method] += p.amount;
       bookingIncomeTotal += p.amount;
     }
@@ -69,7 +95,7 @@ export async function GET(request: NextRequest) {
     let expenseCashTotal = 0;
     let otherIncomeCashTotal = 0;
 
-    for (const t of transactions) {
+    for (const t of allTransactions) {
       if (t.direction === CashDirection.INCOME) {
         otherIncomeTotal += t.amount;
         if (t.method === PaymentMethod.CASH) otherIncomeCashTotal += t.amount;
@@ -88,6 +114,7 @@ export async function GET(request: NextRequest) {
       range,
       startDate: startStr,
       todayStr,
+      windowLabel,
       summary: {
         bookingIncomeTotal,
         otherIncomeTotal,
@@ -98,8 +125,10 @@ export async function GET(request: NextRequest) {
         expectedCashInDrawer,
         bookingIncomeByMethod,
       },
-      transactions,
-      payments,
+      transactions: allTransactions.slice(0, 200),
+      payments: allPayments.slice(0, 200),
+      totalTransactionsCount: allTransactions.length,
+      totalPaymentsCount: allPayments.length,
       handovers,
     });
   } catch (error) {

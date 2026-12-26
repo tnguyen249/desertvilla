@@ -20,6 +20,7 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { BookingDetailDrawer } from "@/components/calendar/BookingDetailDrawer";
+import { CheckInPaymentModal } from "@/components/calendar/CheckInPaymentModal";
 import { OverbookingAlertBell } from "@/components/ota/OverbookingAlertBell";
 
 type FrontDeskTab = "arrivals" | "departures" | "inhouse" | "search";
@@ -40,6 +41,7 @@ export function FrontDeskClient() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [selectedBooking, setSelectedBooking] = useState<BookingDTO | null>(null);
+  const [checkInBooking, setCheckInBooking] = useState<BookingDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -330,17 +332,21 @@ export function FrontDeskClient() {
                       <button
                         type="button"
                         disabled={busyId === booking.id}
-                        onClick={() =>
-                          handleQuickStatus(
-                            booking,
-                            "CHECKED_IN",
-                            `Khách ${booking.guest.fullName} đã nhận phòng ${booking.room.roomNumber}.`
-                          )
-                        }
+                        onClick={() => {
+                          if (remaining > 0) {
+                            setCheckInBooking(booking);
+                          } else {
+                            handleQuickStatus(
+                              booking,
+                              "CHECKED_IN",
+                              `Khách ${booking.guest.fullName} đã nhận phòng ${booking.room.roomNumber}.`
+                            );
+                          }
+                        }}
                         className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-orange-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-orange-600 disabled:opacity-60"
                       >
                         <LogIn className="h-4 w-4" />
-                        Nhận phòng
+                        {remaining > 0 ? "Nhận phòng & Thu tiền" : "Nhận phòng"}
                       </button>
                     )}
                     {booking.status === "CHECKED_IN" && (
@@ -381,6 +387,16 @@ export function FrontDeskClient() {
         onClose={() => setSelectedBooking(null)}
         onUpdated={(updated) => setSelectedBooking(updated)}
         onRefreshCalendar={() => loadData(query)}
+      />
+
+      <CheckInPaymentModal
+        booking={checkInBooking}
+        onClose={() => setCheckInBooking(null)}
+        onSuccess={async (_updated, msg) => {
+          setCheckInBooking(null);
+          setNotice(msg);
+          await loadData(query);
+        }}
       />
     </AppShell>
   );

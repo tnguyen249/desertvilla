@@ -285,6 +285,11 @@ export interface UpdateBookingInput {
     nationality?: string;
     notes?: string | null;
   };
+  checkInPayment?: {
+    amount: number;
+    method: PaymentMethod;
+    note?: string | null;
+  };
 }
 
 const DEFAULT_OTA_GUEST_NAME = "Khách Booking.com";
@@ -388,6 +393,23 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
       }
     }
 
+    const paymentAmount =
+      input.checkInPayment && input.checkInPayment.amount > 0
+        ? input.checkInPayment.amount
+        : 0;
+
+    if (paymentAmount > 0 && input.checkInPayment) {
+      await tx.payment.create({
+        data: {
+          bookingId: existing.id,
+          amount: paymentAmount,
+          method: input.checkInPayment.method,
+          note:
+            input.checkInPayment.note?.trim() || "Thanh toán khi nhận phòng",
+        },
+      });
+    }
+
     const updated = await tx.booking.update({
       where: { id: existing.id },
       data: {
@@ -399,6 +421,9 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
         children: input.children ?? existing.children,
         roomPrice: nextRoomPrice,
         totalAmount: nextTotalAmount,
+        ...(paymentAmount > 0
+          ? { paidAmount: { increment: paymentAmount } }
+          : {}),
         source: input.source ?? existing.source,
         status: nextStatus,
         notes: input.notes !== undefined ? input.notes : existing.notes,

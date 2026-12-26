@@ -44,17 +44,20 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const rawRange = searchParams.get("range");
-    const range: "daily17" | "week" | "month" =
-      rawRange === "month"
-        ? "month"
-        : rawRange === "daily17"
-          ? "daily17"
-          : "week";
+    const range: "daily17" | "day" | "week" | "month" =
+      rawRange === "daily17"
+        ? "daily17"
+        : rawRange === "day"
+          ? "day"
+          : rawRange === "month"
+            ? "month"
+            : "week";
 
     const todayStr = getTodayVnDateString();
     const cutoff = getDaily17hCutoffWindow(searchParams.get("date"));
     const anchorDateStr = range === "daily17" ? cutoff.reportDateStr : todayStr;
-    const totalDays = range === "month" ? 30 : range === "daily17" ? 1 : 7;
+    const totalDays =
+      range === "month" ? 30 : range === "day" || range === "daily17" ? 1 : 7;
 
     const startStr =
       range === "daily17"
@@ -240,8 +243,6 @@ export async function GET(request: NextRequest) {
           : 0;
 
     // 2. Doanh thu theo nguồn
-    // - Ở chế độ daily17: tổng hợp theo Thực thu thực tế (Payment.paidAt trong [17:00 hôm qua, 17:00 hôm nay))
-    // - Ở chế độ week/month: tổng hợp theo phân bổ số đêm + phụ thu (Accrual)
     const revenueMap: Record<
       BookingSource,
       { revenue: number; count: number; nights: number }
@@ -289,6 +290,17 @@ export async function GET(request: NextRequest) {
       CARD: 0,
       OTA_COLLECT: 0,
     };
+    const dailyCollectedMap = new Map<
+      string,
+      {
+        collectedAmount: number;
+        cashAmount: number;
+        bankTransferAmount: number;
+        cardAmount: number;
+        otaCollectAmount: number;
+        paymentCount: number;
+      }
+    >();
     let totalCollected = 0;
     const paidBookingSetBySource: Record<BookingSource, Set<string>> = {
       DIRECT: new Set(),
@@ -307,6 +319,25 @@ export async function GET(request: NextRequest) {
         revenueMap[src].revenue += p.amount;
         paidBookingSetBySource[src].add(p.booking.id);
       }
+
+      const payDateStr = formatInTimeZone(p.paidAt, APP_TIMEZONE, "yyyy-MM-dd");
+      const entry = dailyCollectedMap.get(payDateStr) ?? {
+        collectedAmount: 0,
+        cashAmount: 0,
+        bankTransferAmount: 0,
+        cardAmount: 0,
+        otaCollectAmount: 0,
+        paymentCount: 0,
+      };
+      entry.collectedAmount += p.amount;
+      entry.paymentCount += 1;
+      if (p.method === PaymentMethod.CASH) entry.cashAmount += p.amount;
+      else if (p.method === PaymentMethod.BANK_TRANSFER)
+        entry.bankTransferAmount += p.amount;
+      else if (p.method === PaymentMethod.CARD) entry.cardAmount += p.amount;
+      else if (p.method === PaymentMethod.OTA_COLLECT)
+        entry.otaCollectAmount += p.amount;
+      dailyCollectedMap.set(payDateStr, entry);
     }
 
     if (range === "daily17") {
@@ -317,6 +348,25 @@ export async function GET(request: NextRequest) {
 
     const totalRevenue =
       range === "daily17" ? totalCollected : roomRevenue + extraChargeRevenue;
+
+    const dailyRevenueSeries = occupancySeries.map((pt) => {
+      const collected = dailyCollectedMap.get(pt.dateStr) ?? {
+        collectedAmount: 0,
+        cashAmount: 0,
+        bankTransferAmount: 0,
+        cardAmount: 0,
+        otaCollectAmount: 0,
+        paymentCount: 0,
+      };
+      return {
+        dateStr: pt.dateStr,
+        label: pt.label,
+        fullDate: pt.fullDate,
+        occupied: pt.occupied,
+        occupancyRate: pt.occupancyRate,
+        ...collected,
+      };
+    });
 
     const revenueBySource = (Object.keys(revenueMap) as BookingSource[]).map(
       (source) => ({
@@ -483,10 +533,12 @@ export async function GET(request: NextRequest) {
       roomRevenue,
       extraChargeRevenue,
       totalCollected,
+      totalPaymentCount: periodPayments.length,
       collectedByMethod,
       directGroupRevenue,
       otaGroupRevenue,
       occupancySeries,
+      dailyRevenueSeries,
       revenueBySource,
       forecast7Days,
       dailyCutoff,

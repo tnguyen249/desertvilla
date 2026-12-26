@@ -57,10 +57,13 @@ export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null
 
   const dbUser = await prisma.user.findFirst({
     where: { email: { equals: user.email, mode: "insensitive" } },
-    select: { email: true, name: true, role: true },
+    select: { email: true, name: true, role: true, isActive: true },
   });
 
-  if (dbUser) return dbUser;
+  if (dbUser) {
+    if (!dbUser.isActive) return null;
+    return { email: dbUser.email, name: dbUser.name, role: dbUser.role };
+  }
 
   // CHỈ tin cậy app_metadata.role (do server/admin quản lý). Tuyệt đối không đọc user_metadata.role.
   const metaRole = normalizeUserRole(user.app_metadata?.role);

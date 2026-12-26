@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   History,
+  KeyRound,
   Lock,
   Plus,
   RefreshCw,
@@ -12,6 +13,7 @@ import {
   Trash2,
   Unlock,
   Users,
+  X,
 } from "lucide-react";
 import type { UserRole } from "@prisma/client";
 import { formatDateTime } from "@/lib/format";
@@ -70,6 +72,16 @@ export function UsersAuditClient() {
   const [newPassword, setNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [newRole, setNewRole] = useState<UserRole>("RECEPTIONIST");
+
+  // Modal đổi mật khẩu nhân viên
+  const [passwordTarget, setPasswordTarget] = useState<UserDTO | null>(null);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetPasswordConfirm, setResetPasswordConfirm] = useState("");
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [passwordModalError, setPasswordModalError] = useState<string | null>(
+    null
+  );
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -160,8 +172,60 @@ export function UsersAuditClient() {
       setError(json.error ?? "Không thể cập nhật nhân viên.");
       return;
     }
-    setNotice(msg);
+    const syncHint = json.authSynced
+      ? " (Đã đồng bộ Supabase Auth.)"
+      : "";
+    setNotice(`${msg}${syncHint}`);
     await loadData();
+  };
+
+  const openPasswordModal = (user: UserDTO) => {
+    setPasswordTarget(user);
+    setResetPassword("");
+    setResetPasswordConfirm("");
+    setShowResetPassword(false);
+    setPasswordModalError(null);
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordTarget) return;
+    setPasswordModalError(null);
+
+    if (resetPassword.length < 6) {
+      setPasswordModalError("Mật khẩu mới phải có ít nhất 6 ký tự.");
+      return;
+    }
+    if (resetPassword !== resetPasswordConfirm) {
+      setPasswordModalError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const res = await fetch(`/api/users/${passwordTarget.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: resetPassword }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setPasswordModalError(json.error ?? "Không thể đổi mật khẩu.");
+        return;
+      }
+      const syncHint = json.authSynced
+        ? " Đã đồng bộ ngay lên Supabase Auth."
+        : " Đã cập nhật mật khẩu đăng nhập cục bộ.";
+      setNotice(
+        `Đã đổi mật khẩu cho ${passwordTarget.name} (${passwordTarget.email}).${syncHint}`
+      );
+      setPasswordTarget(null);
+      await loadData();
+    } catch {
+      setPasswordModalError("Lỗi kết nối máy chủ.");
+    } finally {
+      setChangingPassword(false);
+    }
   };
 
   const handleDeleteUser = async (user: UserDTO) => {
@@ -176,7 +240,10 @@ export function UsersAuditClient() {
       setError(json.error ?? "Không thể xóa nhân viên.");
       return;
     }
-    setNotice(`Đã xóa tài khoản ${user.email}.`);
+    const syncHint = json.authSynced
+      ? " (Đã gỡ khỏi Supabase Auth.)"
+      : "";
+    setNotice(`Đã xóa tài khoản ${user.email}.${syncHint}`);
     await loadData();
   };
 
@@ -378,6 +445,15 @@ export function UsersAuditClient() {
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
+                                onClick={() => openPasswordModal(u)}
+                                className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10"
+                                title="Đổi mật khẩu đăng nhập"
+                              >
+                                <KeyRound className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">Đổi MK</span>
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() =>
                                   handleUpdateUser(
                                     u,
@@ -471,6 +547,122 @@ export function UsersAuditClient() {
           </section>
         )}
       </main>
+
+      {passwordTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-password-title"
+        >
+          <div className="w-full max-w-md rounded-xl border bg-card p-5 text-card-foreground shadow-xl">
+            <div className="flex items-start justify-between gap-2 border-b pb-3">
+              <div>
+                <h2
+                  id="change-password-title"
+                  className="flex items-center gap-2 text-base font-bold"
+                >
+                  <KeyRound className="h-4 w-4 text-primary" />
+                  Đổi mật khẩu tài khoản
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {passwordTarget.name} ({passwordTarget.email})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordTarget(null)}
+                className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"
+                aria-label="Đóng hộp thoại"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleChangePassword} className="mt-4 space-y-3.5">
+              {passwordModalError && (
+                <div className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {passwordModalError}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="reset-password-input"
+                  className="text-xs font-medium"
+                >
+                  Mật khẩu mới (tối thiểu 6 ký tự)
+                </label>
+                <div className="relative">
+                  <input
+                    id="reset-password-input"
+                    type={showResetPassword ? "text" : "password"}
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    value={resetPassword}
+                    onChange={(e) => setResetPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu mới"
+                    className="min-h-[42px] w-full rounded-md border bg-background py-2 pl-3 pr-10 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowResetPassword((prev) => !prev)}
+                    className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                    aria-label={
+                      showResetPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"
+                    }
+                  >
+                    {showResetPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="reset-password-confirm"
+                  className="text-xs font-medium"
+                >
+                  Xác nhận mật khẩu mới
+                </label>
+                <input
+                  id="reset-password-confirm"
+                  type={showResetPassword ? "text" : "password"}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={resetPasswordConfirm}
+                  onChange={(e) => setResetPasswordConfirm(e.target.value)}
+                  placeholder="Nhập lại mật khẩu mới"
+                  className="min-h-[42px] w-full rounded-md border bg-background px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordTarget(null)}
+                  className="rounded-md border px-3.5 py-2 text-sm font-medium hover:bg-muted"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={changingPassword}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-60"
+                >
+                  <KeyRound className="h-4 w-4" />
+                  {changingPassword ? "Đang cập nhật..." : "Lưu mật khẩu mới"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

@@ -780,8 +780,8 @@ export function BookingDetailDrawer({
                   </label>
                   <input
                     type="number"
-                    min={0}
-                    step={10000}
+                    min={100}
+                    step={1}
                     value={roomPrice}
                     onChange={(e) => setRoomPrice(Number(e.target.value))}
                     className="w-full rounded-md border bg-background px-3 py-2 text-sm"

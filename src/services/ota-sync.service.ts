@@ -20,6 +20,14 @@ import {
 
 const DEFAULT_OTA_GUEST_NAME = "Khách Booking.com";
 
+/**
+ * Ràng buộc và làm tròn giá tiền đồng bộ từ OTA/Booking.com theo hàng chục (bội số của 10 ₫),
+ * tránh sai số lẻ ở hàng đơn vị.
+ */
+export function roundToTens(amount: number): number {
+  return Math.round(amount / 10) * 10;
+}
+
 export const bookingEmailWebhookSchema = z.object({
   externalId: z.string().trim().min(1, "Thiếu mã externalId."),
   guestName: z.string().trim().min(1, "Thiếu tên khách lưu trú.").optional(),
@@ -32,7 +40,13 @@ export const bookingEmailWebhookSchema = z.object({
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Ngày checkOut phải có dạng YYYY-MM-DD.")
     .optional(),
-  totalAmount: z.coerce.number().int().min(0).optional(),
+  totalAmount: z.coerce
+    .number()
+    .finite("Tổng tiền không hợp lệ.")
+    .int("Tổng tiền phải là số nguyên.")
+    .min(0, "Tổng tiền không được âm.")
+    .transform((value) => roundToTens(value))
+    .optional(),
   action: z.enum(["NEW", "CANCEL"]),
 });
 
@@ -318,6 +332,7 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
             });
           } else {
             const nights = calculateNights(checkIn, checkOut);
+            const nextRoomPrice = roundToTens(existing.roomPrice);
             await prisma.booking.update({
               where: { id: existing.id },
               data: {
@@ -327,9 +342,13 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
                   existing.status === BookingStatus.CANCELLED
                     ? BookingStatus.CONFIRMED
                     : existing.status,
+                roomPrice:
+                  existing.source === BookingSource.BOOKING_COM
+                    ? nextRoomPrice
+                    : existing.roomPrice,
                 totalAmount:
                   existing.source === BookingSource.BOOKING_COM
-                    ? nights * existing.roomPrice
+                    ? nights * nextRoomPrice
                     : existing.totalAmount,
               },
             });
@@ -366,6 +385,7 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
         }
 
         const nights = calculateNights(checkIn, checkOut);
+        const syncedRoomPrice = roundToTens(room.roomType.basePrice);
         await tx.booking.create({
           data: {
             bookingCode: generateOtaBookingCode("ICAL"),
@@ -375,8 +395,8 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
             checkOut,
             adults: Math.min(2, room.roomType.maxGuests),
             children: 0,
-            roomPrice: room.roomType.basePrice,
-            totalAmount: nights * room.roomType.basePrice,
+            roomPrice: syncedRoomPrice,
+            totalAmount: nights * syncedRoomPrice,
             paidAmount: 0,
             source: BookingSource.BOOKING_COM,
             status: BookingStatus.CONFIRMED,
@@ -607,6 +627,7 @@ async function syncRoomIcalFeed(
           return "ALERT" as const;
         }
         const nights = calculateNights(checkIn, checkOut);
+        const syncedRoomPrice = roundToTens(room.roomType.basePrice);
         await tx.booking.create({
           data: {
             bookingCode: generateOtaBookingCode("OTA"),
@@ -616,8 +637,8 @@ async function syncRoomIcalFeed(
             checkOut,
             adults: Math.min(2, room.roomType.maxGuests),
             children: 0,
-            roomPrice: room.roomType.basePrice,
-            totalAmount: nights * room.roomType.basePrice,
+            roomPrice: syncedRoomPrice,
+            totalAmount: nights * syncedRoomPrice,
             paidAmount: 0,
             source: bookingSource,
             status: BookingStatus.CONFIRMED,
@@ -762,11 +783,11 @@ export async function processBookingEmailWebhook(
 
       const nextTotal =
         payload.totalAmount !== undefined
-          ? payload.totalAmount
+          ? roundToTens(payload.totalAmount)
           : existing.totalAmount;
       const nextRoomPrice =
         payload.totalAmount !== undefined
-          ? Math.round(payload.totalAmount / nights)
+          ? roundToTens(nextTotal / nights)
           : existing.roomPrice;
 
       const updated = await tx.booking.update({
@@ -851,9 +872,9 @@ export async function processBookingEmailWebhook(
 
     const totalAmount =
       payload.totalAmount !== undefined
-        ? payload.totalAmount
-        : nights * selectedRoom.roomType.basePrice;
-    const roomPrice = Math.round(totalAmount / nights);
+        ? roundToTens(payload.totalAmount)
+        : nights * roundToTens(selectedRoom.roomType.basePrice);
+    const roomPrice = roundToTens(totalAmount / nights);
 
     const created = await tx.booking.create({
       data: {

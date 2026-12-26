@@ -461,8 +461,8 @@ export function QuickBookingModal({
               <label className="text-sm font-medium">Giá/đêm (₫)</label>
               <input
                 type="number"
-                min={0}
-                step={10000}
+                min={100}
+                step={1}
                 value={roomPrice}
                 onChange={(e) => setRoomPrice(Number(e.target.value))}
                 required

@@ -270,8 +270,8 @@ export function RoomsSettingsClient() {
                       <td className="px-2 py-2">
                         <input
                           type="number"
-                          min={0}
-                          step={10000}
+                          min={100}
+                          step={1}
                           value={editBasePrice}
                           onChange={(e) =>
                             setEditBasePrice(Number(e.target.value))
@@ -282,8 +282,8 @@ export function RoomsSettingsClient() {
                       <td className="px-2 py-2">
                         <input
                           type="number"
-                          min={0}
-                          step={10000}
+                          min={100}
+                          step={1}
                           placeholder="Tùy chọn"
                           value={editWeekendPrice}
                           onChange={(e) => setEditWeekendPrice(e.target.value)}
@@ -385,8 +385,8 @@ export function RoomsSettingsClient() {
             <input
               type="number"
               required
-              min={0}
-              step={10000}
+              min={100}
+              step={1}
               value={newBasePrice}
               onChange={(e) => setNewBasePrice(Number(e.target.value))}
               placeholder="Giá ngày thường (₫)"
@@ -394,8 +394,8 @@ export function RoomsSettingsClient() {
             />
             <input
               type="number"
-              min={0}
-              step={10000}
+              min={100}
+              step={1}
               value={newWeekendPrice}
               onChange={(e) => setNewWeekendPrice(e.target.value)}
               placeholder="Giá cuối tuần (tùy chọn)"

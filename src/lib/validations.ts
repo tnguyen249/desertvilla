@@ -47,7 +47,7 @@ export const createBookingSchema = z.object({
   roomPrice: z.coerce
     .number()
     .int()
-    .min(0, "Đơn giá phòng không được âm."),
+    .min(100, "Đơn giá phòng tối thiểu là 100 ₫."),
   source: bookingSourceSchema.default("DIRECT"),
   status: bookingStatusSchema.optional().default("CONFIRMED"),
   notes: z.string().trim().optional().nullable(),
@@ -67,7 +67,11 @@ export const updateBookingSchema = z.object({
     .optional(),
   adults: z.coerce.number().int().min(1).max(20).optional(),
   children: z.coerce.number().int().min(0).max(20).optional(),
-  roomPrice: z.coerce.number().int().min(0).optional(),
+  roomPrice: z.coerce
+    .number()
+    .int()
+    .min(100, "Đơn giá phòng tối thiểu là 100 ₫.")
+    .optional(),
   source: bookingSourceSchema.optional(),
   status: bookingStatusSchema.optional(),
   notes: z.string().trim().optional().nullable(),
@@ -130,8 +134,8 @@ export const updatePaymentSchema = z.object({
 
 export const roomTypeSchema = z.object({
   name: z.string().trim().min(1, "Vui lòng nhập tên hạng phòng."),
-  basePrice: z.coerce.number().int().min(0, "Giá ngày thường không được âm."),
-  weekendPrice: z.coerce.number().int().min(0, "Giá cuối tuần không được âm.").nullable().optional(),
+  basePrice: z.coerce.number().int().min(100, "Giá ngày thường tối thiểu là 100 ₫."),
+  weekendPrice: z.coerce.number().int().min(100, "Giá cuối tuần tối thiểu là 100 ₫.").nullable().optional(),
   maxGuests: z.coerce.number().int().min(1, "Số khách tối đa ít nhất là 1.").max(20),
   description: z.string().trim().nullable().optional(),
 });

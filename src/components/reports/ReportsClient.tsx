@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   BarChart3,
   CalendarDays,
-  Download,
   Home,
   RefreshCw,
   TrendingUp,
@@ -17,6 +16,7 @@ import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { UserSessionBar } from "@/components/auth/UserSessionBar";
+import { RevenueDashboard } from "@/components/reports/RevenueDashboard";
 
 interface OccupancyPoint {
   dateStr: string;
@@ -86,6 +86,7 @@ const SOURCE_BAR_COLORS: Record<BookingSource, string> = {
 };
 
 export function ReportsClient() {
+  const [activeTab, setActiveTab] = useState<"revenue" | "occupancy">("revenue");
   const [range, setRange] = useState<"day" | "week" | "month">("week");
   const [data, setData] = useState<ReportsDTO | null>(null);
   const [loading, setLoading] = useState(true);
@@ -149,52 +150,60 @@ export function ReportsClient() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-md border bg-secondary/40 p-0.5">
-              <button
-                type="button"
-                onClick={() => setRange("day")}
-                className={cn(
-                  "rounded px-3 py-1.5 text-sm font-medium",
-                  range === "day"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                Theo ngày
-              </button>
-              <button
-                type="button"
-                onClick={() => setRange("week")}
-                className={cn(
-                  "rounded px-3 py-1.5 text-sm font-medium",
-                  range === "week"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                7 ngày
-              </button>
-              <button
-                type="button"
-                onClick={() => setRange("month")}
-                className={cn(
-                  "rounded px-3 py-1.5 text-sm font-medium",
-                  range === "month"
-                    ? "bg-card text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                )}
-              >
-                30 ngày
-              </button>
-            </div>
+            {activeTab === "occupancy" && (
+              <>
+                <div className="flex rounded-md border bg-secondary/40 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRange("day")}
+                    className={cn(
+                      "rounded px-3 py-1.5 text-sm font-medium",
+                      range === "day"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    Theo ngày
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRange("week")}
+                    className={cn(
+                      "rounded px-3 py-1.5 text-sm font-medium",
+                      range === "week"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    7 ngày
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRange("month")}
+                    className={cn(
+                      "rounded px-3 py-1.5 text-sm font-medium",
+                      range === "month"
+                        ? "bg-card text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    30 ngày
+                  </button>
+                </div>
 
-            <a
-              href={`/api/exports/room-revenue?range=${range}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-100"
-            >
-              <Download className="h-4 w-4" />
-              <span>Xuất CSV</span>
-            </a>
+                <button
+                  type="button"
+                  onClick={loadReports}
+                  disabled={loading}
+                  className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
+                  aria-label="Làm mới báo cáo"
+                >
+                  <RefreshCw
+                    className={cn("h-4 w-4", loading && "animate-spin")}
+                  />
+                </button>
+              </>
+            )}
 
             <Link
               href="/calendar"
@@ -203,24 +212,53 @@ export function ReportsClient() {
               <CalendarDays className="h-4 w-4" />
               <span className="hidden sm:inline">Lịch phòng</span>
             </Link>
-
-            <button
-              type="button"
-              onClick={loadReports}
-              disabled={loading}
-              className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
-              aria-label="Làm mới báo cáo"
-            >
-              <RefreshCw
-                className={cn("h-4 w-4", loading && "animate-spin")}
-              />
-            </button>
             <UserSessionBar compact />
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-5">
+      <main className="mx-auto max-w-6xl space-y-5 px-4 py-4">
+        <div
+          className="flex border-b"
+          role="tablist"
+          aria-label="Chế độ xem báo cáo"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "revenue"}
+            onClick={() => setActiveTab("revenue")}
+            className={cn(
+              "inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
+              activeTab === "revenue"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <Wallet className="h-4 w-4" />
+            Báo cáo doanh thu
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "occupancy"}
+            onClick={() => setActiveTab("occupancy")}
+            className={cn(
+              "inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors",
+              activeTab === "occupancy"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <BarChart3 className="h-4 w-4" />
+            Công suất & Dự báo
+          </button>
+        </div>
+
+        {activeTab === "revenue" ? (
+          <RevenueDashboard />
+        ) : (
+        <>
         {error && (
           <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
             {error}
@@ -392,10 +430,9 @@ export function ReportsClient() {
                     </p>
                   </div>
                   <a
-                    href={`/api/exports/room-revenue?range=${range}`}
+                    href={`/api/exports/room-revenue?preset=${range === "day" ? "today" : range}&granularity=day`}
                     className="inline-flex items-center gap-1.5 rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted"
                   >
-                    <Download className="h-3.5 w-3.5" />
                     Tải file CSV
                   </a>
                 </div>
@@ -564,6 +601,8 @@ export function ReportsClient() {
             </div>
           </>
         ) : null}
+        </>
+        )}
       </main>
       </div>
     </AppShell>

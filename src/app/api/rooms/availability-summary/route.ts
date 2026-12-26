@@ -15,51 +15,31 @@ function addDaysStr(dateStr: string, offset: number): string {
   return new Date(Date.UTC(y, m - 1, d + offset)).toISOString().slice(0, 10);
 }
 
-function getMondayOfWeek(dateStr: string): string {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 = CN, 1 = T2 ... 6 = T7
-  const diffToMonday = utcDay === 0 ? -6 : 1 - utcDay;
-  return addDaysStr(dateStr, diffToMonday);
-}
-
-function getDaysInMonth(year: number, monthIndex: number): number {
-  return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+function parseDaysParam(rawDays: string | null, rawMode: string | null): 7 | 14 | 30 {
+  if (rawDays === "7" || rawMode === "week") return 7;
+  if (rawDays === "30" || rawMode === "month") return 30;
+  return 14;
 }
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const rawMode = searchParams.get("mode");
-    const mode: "week" | "month" = rawMode === "month" ? "month" : "week";
+    const days = parseDaysParam(searchParams.get("days"), searchParams.get("mode"));
     const todayStr = formatInTimeZone(new Date(), APP_TIMEZONE, "yyyy-MM-dd");
     const rawAnchor = searchParams.get("anchor") ?? todayStr;
     const anchor = DATE_PATTERN.test(rawAnchor) ? rawAnchor : todayStr;
 
-    let dateList: string[] = [];
-    let label = "";
-
-    if (mode === "week") {
-      const monday = getMondayOfWeek(anchor);
-      dateList = Array.from({ length: 7 }, (_, idx) => addDaysStr(monday, idx));
-      const sunday = dateList[6];
-      const fmtShort = (s: string) => {
-        const [y, m, d] = s.split("-");
-        return `${d}/${m}/${y}`;
-      };
-      label = `Tuần ${fmtShort(monday)} – ${fmtShort(sunday)}`;
-    } else {
-      const [year, month] = anchor.split("-").map(Number);
-      const count = getDaysInMonth(year, month - 1);
-      const mm = String(month).padStart(2, "0");
-      dateList = Array.from(
-        { length: count },
-        (_, idx) => `${year}-${mm}-${String(idx + 1).padStart(2, "0")}`
-      );
-      label = `Tháng ${mm}/${year}`;
-    }
-
+    const dateList = Array.from({ length: days }, (_, idx) =>
+      addDaysStr(anchor, idx)
+    );
     const firstDate = dateList[0];
     const lastDate = dateList[dateList.length - 1];
+    const fmtShort = (s: string) => {
+      const [y, m, d] = s.split("-");
+      return `${d}/${m}/${y}`;
+    };
+    const label = `${fmtShort(firstDate)} – ${fmtShort(lastDate)}`;
+
     const rangeStart = toCheckInDateTime(firstDate);
     const rangeEnd = toCheckOutDateTime(addDaysStr(lastDate, 1));
 
@@ -175,7 +155,7 @@ export async function GET(request: NextRequest) {
     });
 
     return NextResponse.json({
-      mode,
+      days,
       anchor,
       todayStr,
       label,

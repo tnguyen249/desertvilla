@@ -32,8 +32,10 @@ interface RoomTypeRow {
   daily: DailyStat[];
 }
 
+type DayRangeOption = 7 | 14 | 30;
+
 interface AvailabilitySummaryDTO {
-  mode: "week" | "month";
+  days: DayRangeOption;
   anchor: string;
   todayStr: string;
   label: string;
@@ -60,17 +62,13 @@ function getTodayVn(): string {
 
 function shiftAnchor(
   anchor: string,
-  mode: "week" | "month",
+  days: DayRangeOption,
   direction: -1 | 1
 ): string {
   const [y, m, d] = anchor.split("-").map(Number);
-  if (mode === "week") {
-    return new Date(Date.UTC(y, m - 1, d + direction * 7))
-      .toISOString()
-      .slice(0, 10);
-  }
-  const shifted = new Date(Date.UTC(y, m - 1 + direction, 1));
-  return shifted.toISOString().slice(0, 10);
+  return new Date(Date.UTC(y, m - 1, d + direction * days))
+    .toISOString()
+    .slice(0, 10);
 }
 
 function getWeekdayShort(dateStr: string): string {
@@ -96,7 +94,7 @@ export function RoomAvailabilitySummary({
   refreshTrigger,
 }: RoomAvailabilitySummaryProps) {
   const [expanded, setExpanded] = useState(true);
-  const [mode, setMode] = useState<"week" | "month">("week");
+  const [days, setDays] = useState<DayRangeOption>(14);
   const [anchor, setAnchor] = useState<string>(getTodayVn);
   const [summary, setSummary] = useState<AvailabilitySummaryDTO | null>(null);
   const [loading, setLoading] = useState(false);
@@ -106,7 +104,7 @@ export function RoomAvailabilitySummary({
     setLoading(true);
     setError(null);
     try {
-      const qs = new URLSearchParams({ mode, anchor });
+      const qs = new URLSearchParams({ days: String(days), anchor });
       const res = await fetch(`/api/rooms/availability-summary?${qs.toString()}`, {
         cache: "no-store",
       });
@@ -121,7 +119,7 @@ export function RoomAvailabilitySummary({
     } finally {
       setLoading(false);
     }
-  }, [mode, anchor]);
+  }, [days, anchor]);
 
   useEffect(() => {
     loadSummary();
@@ -146,52 +144,43 @@ export function RoomAvailabilitySummary({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Chuyển chế độ tuần / tháng */}
+          {/* Chuyển số ngày: 7 / 14 / 30 ngày (giống sơ đồ phòng) */}
           <div className="flex rounded-md border bg-background p-0.5">
-            <button
-              type="button"
-              onClick={() => setMode("week")}
-              className={cn(
-                "rounded px-2.5 py-1 text-xs font-medium transition-colors",
-                mode === "week"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              Theo tuần
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode("month")}
-              className={cn(
-                "rounded px-2.5 py-1 text-xs font-medium transition-colors",
-                mode === "month"
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground"
-              )}
-            >
-              Theo tháng
-            </button>
+            {([7, 14, 30] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                onClick={() => setDays(option)}
+                className={cn(
+                  "rounded px-2.5 py-1 text-xs font-medium transition-colors",
+                  days === option
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {option} ngày
+              </button>
+            ))}
           </div>
 
           {/* Điều hướng kỳ */}
           <div className="flex items-center rounded-md border bg-background">
             <button
               type="button"
-              onClick={() => setAnchor((prev) => shiftAnchor(prev, mode, -1))}
+              onClick={() => setAnchor((prev) => shiftAnchor(prev, days, -1))}
               className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label={mode === "week" ? "Tuần trước" : "Tháng trước"}
+              aria-label={`${days} ngày trước`}
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="min-w-[130px] px-2 text-center text-xs font-semibold text-foreground">
+            <span className="min-w-[165px] px-2 text-center text-xs font-semibold text-foreground">
               {summary?.label ?? "Đang tải..."}
             </span>
             <button
               type="button"
-              onClick={() => setAnchor((prev) => shiftAnchor(prev, mode, 1))}
+              onClick={() => setAnchor((prev) => shiftAnchor(prev, days, 1))}
               className="p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label={mode === "week" ? "Tuần sau" : "Tháng sau"}
+              aria-label={`${days} ngày sau`}
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -202,7 +191,7 @@ export function RoomAvailabilitySummary({
             onClick={() => setAnchor(getTodayVn())}
             className="rounded-md border bg-background px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
           >
-            Hiện tại
+            Hôm nay
           </button>
         </div>
       </div>

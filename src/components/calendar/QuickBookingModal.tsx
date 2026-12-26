@@ -40,6 +40,34 @@ function diffNights(checkInStr: string, checkOutStr: string): number {
   );
 }
 
+function computeSuggestedNightlyRate(
+  room: RoomDTO | null | undefined,
+  checkInStr: string,
+  nights: number
+): { rate: number; weekendNights: number } {
+  if (!room) return { rate: 650000, weekendNights: 0 };
+  const base = room.roomType.basePrice;
+  const weekend = room.roomType.weekendPrice;
+  if (!weekend || weekend <= 0 || nights <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(checkInStr)) {
+    return { rate: base, weekendNights: 0 };
+  }
+  let weekendNights = 0;
+  let total = 0;
+  for (let i = 0; i < nights; i += 1) {
+    const dStr = addDaysStr(checkInStr, i);
+    const [y, m, d] = dStr.split("-").map(Number);
+    const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=CN, 5=T6, 6=T7
+    const isWeekend = dow === 0 || dow === 5 || dow === 6;
+    if (isWeekend) {
+      weekendNights += 1;
+      total += weekend;
+    } else {
+      total += base;
+    }
+  }
+  return { rate: Math.round(total / nights), weekendNights };
+}
+
 export function QuickBookingModal({
   open,
   onClose,
@@ -58,6 +86,7 @@ export function QuickBookingModal({
   const [children, setChildren] = useState(0);
   const [roomPrice, setRoomPrice] = useState(0);
   const [source, setSource] = useState<BookingSource>("DIRECT");
+  const [checkInNow, setCheckInNow] = useState(false);
   const [initialPaymentAmount, setInitialPaymentAmount] = useState(0);
   const [initialPaymentMethod, setInitialPaymentMethod] =
     useState<PaymentMethod>("CASH");
@@ -66,6 +95,7 @@ export function QuickBookingModal({
   const [error, setError] = useState<string | null>(null);
   const [availableRooms, setAvailableRooms] = useState<RoomDTO[]>([]);
   const [occupiedCount, setOccupiedCount] = useState(0);
+  const [maintenanceCount, setMaintenanceCount] = useState(0);
   const [totalRoomsCount, setTotalRoomsCount] = useState(rooms.length);
   const [checkingRooms, setCheckingRooms] = useState(false);
   const [guestSuggestions, setGuestSuggestions] = useState<
@@ -101,22 +131,27 @@ export function QuickBookingModal({
     if (!open) return;
     const selectedRoom =
       rooms.find((r) => r.id === initialRoomId) ?? rooms[0] ?? null;
+    const initOut = addDaysStr(initialCheckInDate, 1);
     setRoomId(selectedRoom?.id ?? "");
     setCheckInDate(initialCheckInDate);
-    setCheckOutDate(addDaysStr(initialCheckInDate, 1));
+    setCheckOutDate(initOut);
     setGuestName("");
     setGuestPhone("");
     setGuestIdNumber("");
     setAdults(2);
     setChildren(0);
-    setRoomPrice(selectedRoom?.roomType.basePrice ?? 650000);
+    setRoomPrice(
+      computeSuggestedNightlyRate(selectedRoom, initialCheckInDate, 1).rate
+    );
     setSource("DIRECT");
+    setCheckInNow(false);
     setInitialPaymentAmount(0);
     setInitialPaymentMethod("CASH");
     setNotes("");
     setError(null);
     setAvailableRooms(rooms);
     setOccupiedCount(0);
+    setMaintenanceCount(0);
     setTotalRoomsCount(rooms.length);
     setGuestSuggestions([]);
     setShowSuggestions(false);
@@ -156,6 +191,7 @@ export function QuickBookingModal({
           rooms: RoomDTO[];
           totalRooms: number;
           occupiedCount: number;
+          maintenanceCount?: number;
         };
         if (cancelled) return;
 
@@ -163,15 +199,23 @@ export function QuickBookingModal({
         setAvailableRooms(nextRooms);
         setTotalRoomsCount(data.totalRooms ?? rooms.length);
         setOccupiedCount(data.occupiedCount ?? 0);
+        setMaintenanceCount(data.maintenanceCount ?? 0);
 
         setRoomId((currentId) => {
           const stillAvailable = nextRooms.find((r) => r.id === currentId);
-          if (stillAvailable) return currentId;
+          if (stillAvailable) {
+            setRoomPrice(
+              computeSuggestedNightlyRate(stillAvailable, checkInDate, nights).rate
+            );
+            return currentId;
+          }
 
           const preferred = nextRooms.find((r) => r.id === initialRoomId);
           const fallback = preferred ?? nextRooms[0] ?? null;
           if (fallback) {
-            setRoomPrice(fallback.roomType.basePrice);
+            setRoomPrice(
+              computeSuggestedNightlyRate(fallback, checkInDate, nights).rate
+            );
             return fallback.id;
           }
           return "";
@@ -195,8 +239,20 @@ export function QuickBookingModal({
   const handleRoomChange = (nextRoomId: string) => {
     setRoomId(nextRoomId);
     const room = availableRooms.find((r) => r.id === nextRoomId);
-    if (room) setRoomPrice(room.roomType.basePrice);
+    if (room) {
+      setRoomPrice(computeSuggestedNightlyRate(room, checkInDate, nights).rate);
+    }
   };
+
+  const selectedRoomObj = useMemo(
+    () => availableRooms.find((r) => r.id === roomId) ?? null,
+    [availableRooms, roomId]
+  );
+
+  const weekendPricingHint = useMemo(
+    () => computeSuggestedNightlyRate(selectedRoomObj, checkInDate, nights),
+    [selectedRoomObj, checkInDate, nights]
+  );
 
   const estimatedTotal = nights > 0 ? nights * roomPrice : 0;
 
@@ -227,6 +283,7 @@ export function QuickBookingModal({
           children,
           roomPrice,
           source,
+          status: checkInNow ? "CHECKED_IN" : "CONFIRMED",
           notes: notes || null,
           initialPaymentAmount,
           initialPaymentMethod,
@@ -304,7 +361,8 @@ export function QuickBookingModal({
                 {nights > 0 && !checkingRooms && (
                   <span className="text-[11px] font-medium text-emerald-700">
                     Còn {availableRooms.length}/{totalRoomsCount} phòng trống
-                    {occupiedCount > 0 ? ` (đã ẩn ${occupiedCount} phòng đã đặt)` : ""}
+                    {occupiedCount > 0 ? ` • ${occupiedCount} đã đặt` : ""}
+                    {maintenanceCount > 0 ? ` • ${maintenanceCount} bảo trì` : ""}
                   </span>
                 )}
               </div>
@@ -471,9 +529,47 @@ export function QuickBookingModal({
             </div>
           </div>
 
+          {weekendPricingHint.weekendNights > 0 && (
+            <p className="-mt-2 text-xs text-primary">
+              Gồm {weekendPricingHint.weekendNights} đêm cuối tuần (T6–CN) — đơn
+              giá gợi ý đã tự tính theo bảng giá cuối tuần.
+            </p>
+          )}
+
+          <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border bg-orange-50/60 px-3 py-2.5 text-sm">
+            <span className="flex items-center gap-2 font-medium text-orange-900">
+              <input
+                type="checkbox"
+                checked={checkInNow}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setCheckInNow(checked);
+                  if (checked && initialPaymentAmount === 0 && estimatedTotal > 0) {
+                    setInitialPaymentAmount(estimatedTotal);
+                  }
+                }}
+                className="h-4 w-4 accent-orange-600"
+              />
+              Khách nhận phòng ngay tại quầy (Đang ở)
+            </span>
+            {estimatedTotal > 0 && (
+              <button
+                type="button"
+                onClick={() => setInitialPaymentAmount(estimatedTotal)}
+                className="shrink-0 rounded border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+              >
+                Thu đủ {formatCurrency(estimatedTotal)}
+              </button>
+            )}
+          </label>
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <label className="text-sm font-medium">Tiền cọc ban đầu (₫)</label>
+              <label className="text-sm font-medium">
+                {checkInNow
+                  ? "Tiền thu khi nhận phòng (₫)"
+                  : "Tiền cọc ban đầu (₫)"}
+              </label>
               <input
                 type="number"
                 min={0}

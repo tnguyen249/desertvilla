@@ -22,6 +22,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { BookingDetailDrawer } from "@/components/calendar/BookingDetailDrawer";
 import { CheckInPaymentModal } from "@/components/calendar/CheckInPaymentModal";
 import { OverbookingAlertBell } from "@/components/ota/OverbookingAlertBell";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 type FrontDeskTab = "arrivals" | "departures" | "inhouse" | "search";
 
@@ -142,6 +143,7 @@ export function FrontDeskClient() {
             >
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
             </button>
+            <UserSessionBar compact />
           </div>
         </div>
       </header>

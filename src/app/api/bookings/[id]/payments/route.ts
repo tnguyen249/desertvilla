@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { BookingError, addPayment } from "@/services/booking.service";
 import { createPaymentSchema } from "@/lib/validations";
+import { writeAuditLog } from "@/lib/audit";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -20,6 +21,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
 
     const updated = await addPayment(id, parsed.data);
+    await writeAuditLog({
+      action: "PAYMENT_ADD",
+      entityType: "PAYMENT",
+      entityId: id,
+      summary: `Thu ${parsed.data.amount.toLocaleString("vi-VN")} ₫ (${parsed.data.method}) cho đơn ${updated?.bookingCode ?? id}`,
+    });
     return NextResponse.json(updated, { status: 201 });
   } catch (error) {
     if (error instanceof BookingError) {

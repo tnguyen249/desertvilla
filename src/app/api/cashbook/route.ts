@@ -10,6 +10,7 @@ import {
 import { createCashTransactionSchema } from "@/lib/validations";
 import { getCurrentUserRole } from "@/lib/auth";
 import { getDaily17hCutoffWindow } from "@/lib/business-day";
+import { writeAuditLog } from "@/lib/audit";
 
 export async function GET(request: NextRequest) {
   try {
@@ -166,6 +167,13 @@ export async function POST(request: NextRequest) {
         occurredAt: Number.isNaN(occurredAt.getTime()) ? new Date() : occurredAt,
         createdBy: currentUser?.email ?? null,
       },
+    });
+
+    await writeAuditLog({
+      action: "CASH_CREATE",
+      entityType: "CASH_TRANSACTION",
+      entityId: created.id,
+      summary: `${created.direction === "INCOME" ? "Phiếu thu" : "Phiếu chi"} "${created.category}" ${created.amount.toLocaleString("vi-VN")} ₫ (${created.method})`,
     });
 
     return NextResponse.json(created, { status: 201 });

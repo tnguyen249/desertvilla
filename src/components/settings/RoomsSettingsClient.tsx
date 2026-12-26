@@ -6,6 +6,7 @@ import type { RoomDTO, RoomTypeDTO } from "@/types/calendar";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 interface RoomTypeWithCount extends RoomTypeDTO {
   _count?: { rooms: number };
@@ -213,15 +214,18 @@ export function RoomsSettingsClient() {
               Cấu hình giá ngày thường, giá cuối tuần và danh sách phòng kinh doanh
             </p>
           </div>
-          <button
-            type="button"
-            onClick={loadData}
-            disabled={loading}
-            className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
-            aria-label="Làm mới"
-          >
-            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadData}
+              disabled={loading}
+              className="rounded-md border p-2 hover:bg-muted disabled:opacity-60"
+              aria-label="Làm mới"
+            >
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
+            </button>
+            <UserSessionBar compact />
+          </div>
         </div>
       </header>
 

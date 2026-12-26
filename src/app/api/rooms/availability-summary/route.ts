@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, HousekeepingStatus } from "@prisma/client";
 import { formatInTimeZone } from "date-fns-tz";
 import { prisma } from "@/lib/prisma";
 import { APP_TIMEZONE } from "@/lib/format";
@@ -67,6 +67,9 @@ export async function GET(request: NextRequest) {
       prisma.roomType.findMany({
         include: {
           rooms: {
+            where: {
+              housekeepingStatus: { not: HousekeepingStatus.MAINTENANCE },
+            },
             select: { id: true },
           },
         },

@@ -3,6 +3,7 @@ import { BookingStatus, CashDirection, PaymentMethod } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createShiftHandoverSchema } from "@/lib/validations";
 import { parseVnDateTimeInput } from "@/lib/business-day";
+import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
   try {
@@ -99,6 +100,13 @@ export async function POST(request: NextRequest) {
         closingCash: parsed.data.closingCash,
         note: parsed.data.note || null,
       },
+    });
+
+    await writeAuditLog({
+      action: "SHIFT_HANDOVER_CREATE",
+      entityType: "CASH_TRANSACTION",
+      entityId: handover.id,
+      summary: `Chốt ca "${handover.shiftName}" (${handover.staffName}) — Thu TM: ${handover.cashTotal.toLocaleString("vi-VN")} ₫, CK: ${handover.bankTransferTotal.toLocaleString("vi-VN")} ₫`,
     });
 
     return NextResponse.json(handover, { status: 201 });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { BookingError, addExtraCharge } from "@/services/booking.service";
 import { createExtraChargeSchema } from "@/lib/validations";
+import { writeAuditLog } from "@/lib/audit";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -20,6 +21,12 @@ export async function POST(request: NextRequest, { params }: RouteParams) {
     }
 
     const updated = await addExtraCharge(id, parsed.data);
+    await writeAuditLog({
+      action: "CHARGE_ADD",
+      entityType: "EXTRA_CHARGE",
+      entityId: id,
+      summary: `Thêm phụ thu "${parsed.data.itemName}" (${parsed.data.quantity} × ${parsed.data.unitPrice.toLocaleString("vi-VN")} ₫) cho đơn ${updated?.bookingCode ?? id}`,
+    });
     return NextResponse.json(updated, { status: 201 });
   } catch (error) {
     if (error instanceof BookingError) {

@@ -172,10 +172,16 @@ export async function createBooking(input: CreateBookingInput) {
   return prisma.$transaction(async (tx) => {
     const room = await tx.room.findUnique({
       where: { id: input.roomId },
-      select: { id: true, roomNumber: true },
+      select: { id: true, roomNumber: true, housekeepingStatus: true },
     });
     if (!room) {
       throw new BookingError("Không tìm thấy phòng đã chọn.", 404);
+    }
+    if (room.housekeepingStatus === HousekeepingStatus.MAINTENANCE) {
+      throw new BookingError(
+        `Phòng ${room.roomNumber} hiện đang Bảo trì. Vui lòng chọn phòng khác hoặc chuyển phòng sang Sẵn sàng trước.`,
+        409
+      );
     }
 
     await ensureNoOverlap(tx, {
@@ -254,7 +260,10 @@ export async function createBooking(input: CreateBookingInput) {
                 create: {
                   amount: initialPayment,
                   method: input.initialPaymentMethod ?? PaymentMethod.CASH,
-                  note: "Tiền cọc khi tạo đặt phòng",
+                  note:
+                    input.status === BookingStatus.CHECKED_IN
+                      ? "Thanh toán khi nhận phòng"
+                      : "Tiền cọc khi tạo đặt phòng",
                 },
               },
             }
@@ -323,10 +332,16 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
     if (nextRoomId !== existing.roomId) {
       const targetRoom = await tx.room.findUnique({
         where: { id: nextRoomId },
-        select: { id: true },
+        select: { id: true, roomNumber: true, housekeepingStatus: true },
       });
       if (!targetRoom) {
         throw new BookingError("Không tìm thấy phòng muốn chuyển đến.", 404);
+      }
+      if (targetRoom.housekeepingStatus === HousekeepingStatus.MAINTENANCE) {
+        throw new BookingError(
+          `Phòng ${targetRoom.roomNumber} hiện đang Bảo trì, không thể chuyển đơn sang phòng này.`,
+          409
+        );
       }
     }
 

@@ -18,6 +18,7 @@ import { formatCurrency, formatDateTime } from "@/lib/format";
 import { getDefaultCutoffStartLocalValue } from "@/lib/business-day";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
+import { UserSessionBar } from "@/components/auth/UserSessionBar";
 
 interface CashTransactionDTO {
   id: string;
@@ -299,6 +300,7 @@ export function CashbookClient() {
             >
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} />
             </button>
+            <UserSessionBar compact />
           </div>
         </div>
       </header>

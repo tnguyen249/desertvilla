@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, HousekeepingStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   toCheckInDateTime,
@@ -47,8 +47,13 @@ export async function GET(request: NextRequest) {
     ]);
 
     const occupiedRoomIds = new Set(conflictingBookings.map((b) => b.roomId));
+    const maintenanceCount = allRooms.filter(
+      (r) => r.housekeepingStatus === HousekeepingStatus.MAINTENANCE
+    ).length;
     const availableRooms = allRooms.filter(
-      (room) => !occupiedRoomIds.has(room.id)
+      (room) =>
+        !occupiedRoomIds.has(room.id) &&
+        room.housekeepingStatus !== HousekeepingStatus.MAINTENANCE
     );
 
     return NextResponse.json({
@@ -56,6 +61,7 @@ export async function GET(request: NextRequest) {
       totalRooms: allRooms.length,
       availableCount: availableRooms.length,
       occupiedCount: occupiedRoomIds.size,
+      maintenanceCount,
       checkIn,
       checkOut,
     });

@@ -5,6 +5,7 @@ import {
   updateExtraCharge,
 } from "@/services/booking.service";
 import { updateExtraChargeSchema } from "@/lib/validations";
+import { writeAuditLog } from "@/lib/audit";
 
 interface RouteParams {
   params: Promise<{ id: string; chargeId: string }>;
@@ -24,6 +25,12 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
     }
 
     const updated = await updateExtraCharge(id, chargeId, parsed.data);
+    await writeAuditLog({
+      action: "CHARGE_UPDATE",
+      entityType: "EXTRA_CHARGE",
+      entityId: chargeId,
+      summary: `Cập nhật phụ thu (ID: ${chargeId}) của đơn ${updated?.bookingCode ?? id}`,
+    });
     return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof BookingError) {
@@ -44,6 +51,12 @@ export async function DELETE(_request: NextRequest, { params }: RouteParams) {
   try {
     const { id, chargeId } = await params;
     const updated = await deleteExtraCharge(id, chargeId);
+    await writeAuditLog({
+      action: "CHARGE_DELETE",
+      entityType: "EXTRA_CHARGE",
+      entityId: chargeId,
+      summary: `Xóa phụ thu (ID: ${chargeId}) khỏi đơn ${updated?.bookingCode ?? id}`,
+    });
     return NextResponse.json(updated);
   } catch (error) {
     if (error instanceof BookingError) {

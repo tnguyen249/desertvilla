@@ -4,16 +4,18 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ArrowDownCircle,
   ArrowUpCircle,
+  Camera,
   ClipboardList,
   Clock,
   Download,
+  Image as ImageIcon,
   Plus,
   RefreshCw,
   Trash2,
   Wallet,
 } from "lucide-react";
 import type { CashDirection, PaymentMethod } from "@prisma/client";
-import { PAYMENT_METHOD_LABELS } from "@/lib/constants";
+import { PAYMENT_METHOD_LABELS, VND_DENOMINATIONS } from "@/lib/constants";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import { getDefaultCutoffStartLocalValue } from "@/lib/business-day";
 import { cn } from "@/lib/utils";
@@ -27,6 +29,8 @@ interface CashTransactionDTO {
   amount: number;
   method: PaymentMethod;
   note: string | null;
+  receiptImageUrl?: string | null;
+  isBackdated?: boolean;
   occurredAt: string;
   createdBy: string | null;
 }
@@ -56,13 +60,16 @@ interface ShiftHandoverDTO {
   otaCollectTotal: number;
   expenseCashTotal: number;
   openingCash: number;
+  expectedCash?: number;
   closingCash: number;
+  variance?: number;
   note: string | null;
 }
 
 interface CashbookResponse {
   range: "daily17" | "today" | "month";
   windowLabel?: string;
+  isBlindClose?: boolean;
   summary: {
     bookingIncomeTotal: number;
     otherIncomeTotal: number;
@@ -70,7 +77,7 @@ interface CashbookResponse {
     expenseTotal: number;
     netCashFlow: number;
     expenseCashTotal: number;
-    expectedCashInDrawer: number;
+    expectedCashInDrawer: number | null;
     bookingIncomeByMethod: Record<PaymentMethod, number>;
   };
   transactions: CashTransactionDTO[];
@@ -108,6 +115,7 @@ export function CashbookClient() {
   const [amount, setAmount] = useState(0);
   const [method, setMethod] = useState<PaymentMethod>("CASH");
   const [note, setNote] = useState("");
+  const [receiptImageUrl, setReceiptImageUrl] = useState<string | null>(null);
 
   // Form chốt ca (mặc định đúng 17:00 hôm qua theo giờ Việt Nam Asia/Ho_Chi_Minh)
   const [shiftName, setShiftName] = useState("Chốt 17:00 hàng ngày");
@@ -115,6 +123,12 @@ export function CashbookClient() {
   const [openedAt, setOpenedAt] = useState(getDefaultCutoffStartLocalValue);
   const [openingCash, setOpeningCash] = useState(0);
   const [closingCash, setClosingCash] = useState(0);
+  const [denominations, setDenominations] = useState<Record<string, number>>({});
+  const [lastHandoverResult, setLastHandoverResult] = useState<{
+    expectedCash: number;
+    closingCash: number;
+    variance: number;
+  } | null>(null);
   const [shiftNote, setShiftNote] = useState("");
 
   const loadData = useCallback(async () => {
@@ -141,8 +155,29 @@ export function CashbookClient() {
     loadData();
   }, [loadData]);
 
+  const handleReceiptChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2.5 * 1024 * 1024) {
+      setError("Ảnh chứng từ quá lớn (tối đa 2,5MB). Vui lòng chụp lại nhỏ hơn.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setReceiptImageUrl(String(reader.result ?? ""));
+      setError(null);
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleCreateTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (direction === "EXPENSE" && !receiptImageUrl) {
+      setError(
+        "Phiếu chi bắt buộc phải chụp/đính kèm ảnh hóa đơn hoặc biên lai gốc."
+      );
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -156,6 +191,7 @@ export function CashbookClient() {
           amount,
           method,
           note: note || null,
+          receiptImageUrl: receiptImageUrl || null,
         }),
       });
       const json = await res.json();
@@ -166,6 +202,7 @@ export function CashbookClient() {
       setCategory("");
       setAmount(0);
       setNote("");
+      setReceiptImageUrl(null);
       setNotice(
         direction === "INCOME" ? "Đã lưu phiếu thu." : "Đã lưu phiếu chi."
       );
@@ -199,6 +236,7 @@ export function CashbookClient() {
     setError(null);
     setNotice(null);
     try {
+      const hasDenoms = Object.values(denominations).some((v) => v > 0);
       const res = await fetch("/api/cashbook/handovers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -208,6 +246,7 @@ export function CashbookClient() {
           openedAt,
           openingCash,
           closingCash,
+          ...(hasDenoms ? { denominations } : {}),
           note: shiftNote || null,
         }),
       });
@@ -216,8 +255,14 @@ export function CashbookClient() {
         setError(json.error ?? "Không thể lưu biên bản chốt ca.");
         return;
       }
+      setLastHandoverResult({
+        expectedCash: Number(json.expectedCash ?? 0),
+        closingCash: Number(json.closingCash ?? closingCash),
+        variance: Number(json.variance ?? 0),
+      });
       setStaffName("");
       setShiftNote("");
+      setDenominations({});
       setNotice(`Đã chốt ${shiftName} thành công.`);
       await loadData();
     } catch {
@@ -368,7 +413,9 @@ export function CashbookClient() {
                 Tiền mặt dự kiến trong két
               </div>
               <div className="mt-1.5 text-xl font-bold text-foreground sm:text-2xl">
-                {formatCurrency(data.summary.expectedCashInDrawer)}
+                {data.summary.expectedCashInDrawer !== null
+                  ? formatCurrency(data.summary.expectedCashInDrawer)
+                  : "Ẩn (Chốt ca mù)"}
               </div>
               <p className="mt-1 text-[11px] text-muted-foreground">
                 (Chưa cộng tiền mặt đầu ca)
@@ -438,7 +485,7 @@ export function CashbookClient() {
                   type="number"
                   required
                   min={1}
-                  step={1000}
+                  step={1}
                   value={amount || ""}
                   onChange={(e) => setAmount(Number(e.target.value))}
                   placeholder="Số tiền (₫)"
@@ -464,6 +511,44 @@ export function CashbookClient() {
                 placeholder="Ghi chú chi tiết (tùy chọn)"
                 className="w-full rounded-md border bg-background px-3 py-2 text-sm"
               />
+
+              {direction === "EXPENSE" && (
+                <div className="space-y-2 rounded-lg border border-rose-200 bg-rose-50/40 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-rose-800">
+                      Ảnh hóa đơn / biên lai gốc (Bắt buộc)
+                    </span>
+                    {receiptImageUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setReceiptImageUrl(null)}
+                        className="text-xs text-rose-600 hover:underline"
+                      >
+                        Xóa ảnh
+                      </button>
+                    )}
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-background px-3 py-2 text-xs font-medium hover:bg-muted">
+                    <Camera className="h-4 w-4 text-rose-600" />
+                    {receiptImageUrl ? "Chụp / đổi ảnh chứng từ" : "Chụp ảnh hóa đơn chi"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleReceiptChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {receiptImageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={receiptImageUrl}
+                      alt="Ảnh hóa đơn chi"
+                      className="h-24 w-auto rounded-md border object-cover"
+                    />
+                  )}
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -529,7 +614,7 @@ export function CashbookClient() {
                   <input
                     type="number"
                     min={0}
-                    step={10000}
+                    step={1}
                     value={openingCash}
                     onChange={(e) => setOpeningCash(Number(e.target.value))}
                     className="w-full rounded-md border bg-background px-3 py-2 text-sm"
@@ -542,13 +627,84 @@ export function CashbookClient() {
                   <input
                     type="number"
                     min={0}
-                    step={10000}
+                    step={1}
                     value={closingCash}
                     onChange={(e) => setClosingCash(Number(e.target.value))}
                     className="w-full rounded-md border bg-background px-3 py-2 text-sm"
                   />
                 </div>
               </div>
+
+              <div className="space-y-2 rounded-lg border bg-secondary/20 p-3">
+                <div className="text-xs font-semibold text-foreground">
+                  Bảng đếm tiền mặt theo mệnh giá (Chốt ca mù)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {VND_DENOMINATIONS.map((denom) => {
+                    const count = denominations[String(denom)] ?? 0;
+                    return (
+                      <label
+                        key={denom}
+                        className="flex flex-col gap-0.5 text-[11px] text-muted-foreground"
+                      >
+                        <span>{denom.toLocaleString("vi-VN")} ₫</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={count || ""}
+                          onChange={(e) => {
+                            const nextCount = Math.max(
+                              0,
+                              Math.floor(Number(e.target.value) || 0)
+                            );
+                            const next = {
+                              ...denominations,
+                              [String(denom)]: nextCount,
+                            };
+                            setDenominations(next);
+                            const sum = VND_DENOMINATIONS.reduce(
+                              (acc, d) => acc + d * (next[String(d)] ?? 0),
+                              0
+                            );
+                            setClosingCash(sum);
+                          }}
+                          placeholder="0 tờ"
+                          className="rounded border bg-background px-2 py-1 text-xs text-foreground"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {lastHandoverResult && (
+                <div
+                  className={cn(
+                    "rounded-lg border p-3 text-xs",
+                    lastHandoverResult.variance === 0
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-amber-300 bg-amber-50 text-amber-900"
+                  )}
+                >
+                  <div className="font-semibold">Kết quả đối chiếu chốt ca:</div>
+                  <div className="mt-1 flex flex-wrap justify-between gap-2">
+                    <span>
+                      Thực đếm: <strong>{formatCurrency(lastHandoverResult.closingCash)}</strong>
+                    </span>
+                    <span>
+                      Lý thuyết: <strong>{formatCurrency(lastHandoverResult.expectedCash)}</strong>
+                    </span>
+                    <span>
+                      Chênh lệch:{" "}
+                      <strong>
+                        {lastHandoverResult.variance > 0 ? "+" : ""}
+                        {formatCurrency(lastHandoverResult.variance)}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <input
                 type="text"
@@ -604,6 +760,22 @@ export function CashbookClient() {
                       <span className="text-xs text-muted-foreground">
                         • {PAYMENT_METHOD_LABELS[item.method]}
                       </span>
+                      {item.isBackdated && (
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Lùi ngày
+                        </span>
+                      )}
+                      {item.receiptImageUrl && (
+                        <a
+                          href={item.receiptImageUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 hover:bg-blue-100"
+                        >
+                          <ImageIcon className="h-3 w-3" />
+                          Chứng từ
+                        </a>
+                      )}
                     </div>
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       {formatDateTime(item.occurredAt)}

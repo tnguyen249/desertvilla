@@ -9,6 +9,7 @@ import {
   getTodayVnDateString,
 } from "@/services/booking.service";
 import { getDaily17hCutoffWindow } from "@/lib/business-day";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 
 function escapeCsv(value: unknown): string {
   const str = String(value ?? "");
@@ -19,6 +20,13 @@ function escapeCsv(value: unknown): string {
 }
 
 export async function GET(request: NextRequest) {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     const { searchParams } = new URL(request.url);
     const rawRange = searchParams.get("range");

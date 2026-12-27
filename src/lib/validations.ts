@@ -35,6 +35,7 @@ export const createBookingSchema = z.object({
     .nullable()
     .or(z.literal("")),
   guestIdNumber: z.string().trim().optional().nullable(),
+  guestIdImageUrl: z.string().trim().max(4_000_000, "Ảnh giấy tờ quá lớn.").optional().nullable(),
   guestNationality: z.string().trim().optional().default("Việt Nam"),
   checkInDate: z
     .string()
@@ -87,6 +88,7 @@ export const updateBookingSchema = z.object({
         .nullable()
         .or(z.literal("")),
       idNumber: z.string().trim().optional().nullable(),
+      idImageUrl: z.string().trim().max(4_000_000, "Ảnh giấy tờ quá lớn.").optional().nullable(),
       nationality: z.string().trim().optional(),
       notes: z.string().trim().optional().nullable(),
     })
@@ -124,20 +126,33 @@ export const createExtraChargeSchema = z.object({
   unitPrice: z.coerce.number().int().min(0, "Đơn giá không được âm."),
 });
 
+export const chargeStatusSchema = z.enum(["PENDING", "SERVED", "VOIDED"]);
+
 export const updateExtraChargeSchema = z.object({
   itemName: z.string().trim().min(1, "Vui lòng nhập tên dịch vụ/phụ thu.").optional(),
   quantity: z.coerce.number().int().min(1, "Số lượng tối thiểu là 1.").max(1000).optional(),
   unitPrice: z.coerce.number().int().min(0, "Đơn giá không được âm.").optional(),
+  status: chargeStatusSchema.optional(),
+  voidReason: z.string().trim().optional().nullable(),
 });
+
+export const paymentTypeSchema = z.enum([
+  "PAYMENT",
+  "DEPOSIT",
+  "REFUND",
+  "DEBT",
+]);
 
 export const createPaymentSchema = z.object({
   amount: z.coerce.number().int().min(1, "Số tiền thanh toán phải lớn hơn 0."),
+  type: paymentTypeSchema.optional().default("PAYMENT"),
   method: paymentMethodSchema.default("CASH"),
   note: z.string().trim().optional().nullable(),
 });
 
 export const updatePaymentSchema = z.object({
   amount: z.coerce.number().int().min(1, "Số tiền thanh toán phải lớn hơn 0.").optional(),
+  type: paymentTypeSchema.optional(),
   method: paymentMethodSchema.optional(),
   note: z.string().trim().optional().nullable(),
 });
@@ -156,13 +171,66 @@ export const createRoomSchema = z.object({
   roomTypeId: z.string().min(1, "Vui lòng chọn hạng phòng."),
 });
 
-export const createCashTransactionSchema = z.object({
-  direction: z.enum(["INCOME", "EXPENSE"]),
-  category: z.string().trim().min(1, "Vui lòng nhập danh mục thu/chi."),
-  amount: z.coerce.number().int().min(1, "Số tiền phải lớn hơn 0."),
-  method: paymentMethodSchema.default("CASH"),
-  note: z.string().trim().optional().nullable(),
-  occurredAt: z.string().optional(),
+function isValidEvidenceUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim();
+  return (
+    trimmed.startsWith("https://") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("data:image/")
+  );
+}
+
+export const createCashTransactionSchema = z
+  .object({
+    direction: z.enum(["INCOME", "EXPENSE"]),
+    category: z.string().trim().min(1, "Vui lòng nhập danh mục thu/chi."),
+    amount: z.coerce.number().int().min(1, "Số tiền phải lớn hơn 0."),
+    method: paymentMethodSchema.default("CASH"),
+    note: z.string().trim().optional().nullable(),
+    receiptImageUrl: z
+      .string()
+      .trim()
+      .max(4_000_000, "Ảnh chứng từ quá lớn (tối đa ~3MB).")
+      .optional()
+      .nullable(),
+    occurredAt: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.direction === "EXPENSE" && !isValidEvidenceUrl(data.receiptImageUrl)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["receiptImageUrl"],
+        message:
+          "Phiếu chi bắt buộc phải đính kèm ảnh chụp hóa đơn/biên lai gốc (chứng từ hợp lệ).",
+      });
+    }
+  });
+
+export const approvalRequestTypeSchema = z.enum([
+  "DISCOUNT",
+  "FREE_ROOM_CHANGE",
+  "LATE_CHECKOUT_WAIVER",
+  "CANCEL_BOOKING",
+  "DELETE_CHARGE",
+  "EDIT_PAYMENT",
+  "DELETE_PAYMENT",
+  "REFUND",
+  "DEBT_APPROVAL",
+  "BACKDATED_ENTRY",
+]);
+
+export const createApprovalRequestSchema = z.object({
+  requestType: approvalRequestTypeSchema,
+  entityType: z.string().trim().min(1, "Thiếu loại đối tượng."),
+  entityId: z.string().trim().optional().nullable(),
+  reason: z.string().trim().min(3, "Vui lòng nhập lý do gửi duyệt (tối thiểu 3 ký tự)."),
+  payload: z.record(z.string(), z.unknown()).optional().nullable(),
+});
+
+export const reviewApprovalRequestSchema = z.object({
+  decision: z.enum(["APPROVED", "REJECTED"]),
+  reviewNote: z.string().trim().optional().nullable(),
 });
 
 export const createShiftHandoverSchema = z.object({
@@ -171,5 +239,6 @@ export const createShiftHandoverSchema = z.object({
   openedAt: z.string().min(1, "Thiếu thời điểm bắt đầu ca."),
   openingCash: z.coerce.number().int().min(0).default(0),
   closingCash: z.coerce.number().int().min(0).default(0),
+  denominations: z.record(z.string(), z.coerce.number().int().min(0)).optional().nullable(),
   note: z.string().trim().optional().nullable(),
 });

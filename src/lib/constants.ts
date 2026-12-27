@@ -17,6 +17,7 @@ export const HOUSEKEEPING_LABELS: Record<HousekeepingStatus, string> = {
   DIRTY: "Chưa dọn",
   INSPECTING: "Đang kiểm tra",
   MAINTENANCE: "Bảo trì",
+  OOO: "Ngừng bán (OOO)",
 };
 
 export const HOUSEKEEPING_DOT_COLORS: Record<HousekeepingStatus, string> = {
@@ -24,6 +25,7 @@ export const HOUSEKEEPING_DOT_COLORS: Record<HousekeepingStatus, string> = {
   DIRTY: "bg-rose-500",
   INSPECTING: "bg-amber-400",
   MAINTENANCE: "bg-slate-500",
+  OOO: "bg-rose-800",
 };
 
 export const BOOKING_SOURCE_LABELS: Record<BookingSource, string> = {
@@ -55,6 +57,48 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   BANK_TRANSFER: "Chuyển khoản",
   CARD: "Thẻ",
   OTA_COLLECT: "Thu hộ OTA",
+};
+
+export const PAYMENT_TYPE_LABELS: Record<
+  "PAYMENT" | "DEPOSIT" | "REFUND" | "DEBT",
+  string
+> = {
+  PAYMENT: "Thanh toán",
+  DEPOSIT: "Tiền cọc",
+  REFUND: "Hoàn tiền",
+  DEBT: "Ghi nợ",
+};
+
+export const VND_DENOMINATIONS = [
+  500000, 200000, 100000, 50000, 20000, 10000, 5000, 2000, 1000,
+] as const;
+
+export const CHARGE_STATUS_LABELS: Record<"PENDING" | "SERVED" | "VOIDED", string> = {
+  PENDING: "Khóa tạm (Chờ phục vụ)",
+  SERVED: "Đã phục vụ",
+  VOIDED: "Đã hủy món",
+};
+
+export const APPROVAL_STATUS_LABELS: Record<
+  "PENDING_APPROVAL" | "APPROVED" | "REJECTED",
+  string
+> = {
+  PENDING_APPROVAL: "Chờ quản lý duyệt",
+  APPROVED: "Đã duyệt",
+  REJECTED: "Từ chối",
+};
+
+export const APPROVAL_REQUEST_TYPE_LABELS: Record<string, string> = {
+  DISCOUNT: "Giảm giá / chiết khấu",
+  FREE_ROOM_CHANGE: "Đổi phòng miễn phí",
+  LATE_CHECKOUT_WAIVER: "Trả phòng trễ không tính phí",
+  CANCEL_BOOKING: "Hủy đơn đặt phòng",
+  DELETE_CHARGE: "Hủy/xóa món F&B hoặc phụ thu",
+  EDIT_PAYMENT: "Sửa giao dịch thanh toán",
+  DELETE_PAYMENT: "Xóa/hoàn giao dịch thanh toán",
+  REFUND: "Hoàn tiền cho khách",
+  DEBT_APPROVAL: "Xác nhận cho khách ghi nợ",
+  BACKDATED_ENTRY: "Nhập liệu lùi ngày",
 };
 
 /**

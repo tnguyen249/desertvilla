@@ -48,10 +48,20 @@ export async function POST(request: NextRequest) {
 
     const booking = await createBooking(parsed.data);
     await writeAuditLog({
-      action: "BOOKING_CREATE",
+      request,
+      action: booking.isBackdated ? "BOOKING_CREATE_BACKDATED" : "BOOKING_CREATE",
       entityType: "BOOKING",
       entityId: booking.id,
-      summary: `Tạo đơn ${booking.bookingCode} — Phòng ${booking.room.roomNumber} (${booking.guest.fullName})`,
+      summary: `${booking.isBackdated ? "[LÙI NGÀY] " : ""}Tạo đơn ${booking.bookingCode} — Phòng ${booking.room.roomNumber} (${booking.guest.fullName})`,
+      newValue: {
+        bookingCode: booking.bookingCode,
+        roomNumber: booking.room.roomNumber,
+        roomPrice: booking.roomPrice,
+        totalAmount: booking.totalAmount,
+        paidAmount: booking.paidAmount,
+        status: booking.status,
+        isBackdated: booking.isBackdated,
+      },
     });
     return NextResponse.json(booking, { status: 201 });
   } catch (error) {

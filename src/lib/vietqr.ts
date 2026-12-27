@@ -21,18 +21,23 @@ export function getVietQrConfig(): VietQrConfig {
 }
 
 /**
- * Tạo đường dẫn ảnh QR chuyển khoản theo chuẩn VietQR (img.vietqr.io).
- * Tự động điền đúng số tiền còn lại và nội dung chuyển khoản = mã đặt phòng.
+ * Tạo đường dẫn ảnh QR chuyển khoản động theo chuẩn VietQR (img.vietqr.io).
+ * Tự động điền đúng số tiền và nội dung chuyển khoản = mã phòng + mã hóa đơn/đặt phòng
+ * để tiền chảy thẳng về tài khoản chủ khách sạn và dễ đối soát.
  */
 export function buildVietQrUrl(params: {
   amount: number;
   bookingCode: string;
+  roomNumber?: string;
 }): string | null {
   const cfg = getVietQrConfig();
   if (!cfg.isConfigured) return null;
 
   const safeAmount = Math.max(0, Math.round(params.amount));
-  const addInfo = `DesertVilla ${params.bookingCode}`;
+  const roomPart = params.roomNumber?.trim()
+    ? `P${params.roomNumber.trim()} `
+    : "";
+  const addInfo = `DV ${roomPart}${params.bookingCode}`.trim();
   const qs = new URLSearchParams({
     amount: String(safeAmount),
     addInfo,

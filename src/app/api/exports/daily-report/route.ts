@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { BOOKING_SOURCE_LABELS, PAYMENT_METHOD_LABELS } from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
 import { getDaily17hCutoffWindow } from "@/lib/business-day";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 
 function csvEscape(value: string | number | null | undefined): string {
   const str = value === null || value === undefined ? "" : String(value);
@@ -14,6 +15,13 @@ function csvEscape(value: string | number | null | undefined): string {
 }
 
 export async function GET(request: NextRequest) {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     const { searchParams } = new URL(request.url);
     const cutoff = getDaily17hCutoffWindow(searchParams.get("date"));

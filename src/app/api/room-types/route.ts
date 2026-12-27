@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { roomTypeSchema } from "@/lib/validations";
+import {
+  getCurrentUserRole,
+  isAuthConfigured,
+  isManagerOrAdmin,
+} from "@/lib/auth";
+import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
   try {
@@ -20,6 +26,20 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getCurrentUserRole();
+    if (isAuthConfigured() && !user) {
+      return NextResponse.json(
+        { error: "Vui lòng đăng nhập để thực hiện thao tác này." },
+        { status: 401 }
+      );
+    }
+    if (user && !isManagerOrAdmin(user.role)) {
+      return NextResponse.json(
+        { error: "Chỉ Quản lý / Quản trị viên mới được tạo hạng phòng và giá niêm yết." },
+        { status: 403 }
+      );
+    }
+
     const body = await request.json();
     const parsed = roomTypeSchema.safeParse(body);
     if (!parsed.success) {
@@ -38,6 +58,18 @@ export async function POST(request: NextRequest) {
         description: parsed.data.description || null,
       },
       include: { _count: { select: { rooms: true } } },
+    });
+    await writeAuditLog({
+      request,
+      action: "ROOM_TYPE_CREATE",
+      entityType: "ROOM",
+      entityId: created.id,
+      summary: `Tạo hạng phòng "${created.name}" (${created.basePrice.toLocaleString("vi-VN")} ₫/đêm)`,
+      newValue: {
+        name: created.name,
+        basePrice: created.basePrice,
+        weekendPrice: created.weekendPrice,
+      },
     });
     return NextResponse.json(created, { status: 201 });
   } catch (error) {

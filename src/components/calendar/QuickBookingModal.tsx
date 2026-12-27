@@ -573,7 +573,7 @@ export function QuickBookingModal({
               <input
                 type="number"
                 min={0}
-                step={10000}
+                step={1}
                 value={initialPaymentAmount}
                 onChange={(e) => setInitialPaymentAmount(Number(e.target.value))}
                 className="w-full rounded-md border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"

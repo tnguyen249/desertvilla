@@ -18,6 +18,7 @@ enum HousekeepingStatus {
   DIRTY // Chưa dọn
   INSPECTING // Đang kiểm tra
   MAINTENANCE // Bảo trì
+  OOO // Ngừng bán / Khóa phòng bất thường
 
   @@schema("desertvilla")
 }
@@ -51,6 +52,23 @@ enum PaymentMethod {
   @@schema("desertvilla")
 }
 
+enum PaymentType {
+  PAYMENT // Thanh toán tiền phòng/dịch vụ
+  DEPOSIT // Tiền cọc
+  REFUND // Hoàn tiền (chỉ ADMIN duyệt)
+  DEBT // Ghi nợ (chỉ ADMIN duyệt)
+
+  @@schema("desertvilla")
+}
+
+enum AuditSeverity {
+  INFO // Thông tin thường
+  WARN // Cảnh báo (chênh lệch, lùi ngày)
+  CRITICAL // Cảnh báo cao (khóa phòng OOO/bảo trì, xóa/hoàn tiền)
+
+  @@schema("desertvilla")
+}
+
 enum SyncStatus {
   SUCCESS // Thành công
   ERROR // Lỗi
@@ -79,6 +97,37 @@ enum UserRole {
 enum CashDirection {
   INCOME // Thu
   EXPENSE // Chi
+
+  @@schema("desertvilla")
+}
+
+enum ChargeStatus {
+  PENDING // Khóa tạm bill trước khi phục vụ
+  SERVED // Đã phục vụ
+  VOIDED // Đã hủy món (chỉ ADMIN/MANAGER)
+
+  @@schema("desertvilla")
+}
+
+enum ApprovalStatus {
+  PENDING_APPROVAL // Chờ chủ/quản lý duyệt
+  APPROVED // Đã duyệt
+  REJECTED // Từ chối
+
+  @@schema("desertvilla")
+}
+
+enum ApprovalRequestType {
+  DISCOUNT // Giảm giá / chiết khấu
+  FREE_ROOM_CHANGE // Đổi phòng miễn phí
+  LATE_CHECKOUT_WAIVER // Trả phòng trễ không tính phí
+  CANCEL_BOOKING // Hủy đơn đặt phòng
+  DELETE_CHARGE // Hủy/xóa món F&B hoặc phụ thu
+  EDIT_PAYMENT // Sửa giao dịch thanh toán
+  DELETE_PAYMENT // Xóa/hoàn giao dịch thanh toán
+  REFUND // Hoàn tiền cho khách (chỉ ADMIN duyệt)
+  DEBT_APPROVAL // Xác nhận cho khách ghi nợ (chỉ ADMIN duyệt)
+  BACKDATED_ENTRY // Nhập liệu lùi ngày
 
   @@schema("desertvilla")
 }
@@ -131,6 +180,7 @@ model Guest {
   phone       String?
   email       String?
   idNumber    String? // CCCD / Hộ chiếu
+  idImageUrl  String? // Ảnh chụp CCCD / Hộ chiếu (bắt buộc bằng chứng khi nhận phòng)
   nationality String    @default("Việt Nam")
   notes       String?
   bookings    Booking[]
@@ -159,6 +209,7 @@ model Booking {
   paidAmount   Int           @default(0) // Tổng tiền đã thanh toán (VNĐ)
   source       BookingSource @default(DIRECT)
   status       BookingStatus @default(CONFIRMED)
+  isBackdated  Boolean       @default(false) // Cờ cảnh báo nhập liệu lùi ngày
   externalId   String?       @unique // Lưu UID / Mã đơn từ OTA
   notes        String?
   extraCharges ExtraCharge[]
@@ -170,21 +221,26 @@ model Booking {
   @@index([guestId])
   @@index([status])
   @@index([source])
+  @@index([isBackdated])
   @@map("bookings")
   @@schema("desertvilla")
 }
 
 model ExtraCharge {
-  id         String   @id @default(cuid())
+  id         String       @id @default(cuid())
   bookingId  String
-  booking    Booking  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking    Booking      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   itemName   String // VD: Nước suối, Giặt ủi, Thuê xe
-  quantity   Int      @default(1)
+  quantity   Int          @default(1)
   unitPrice  Int // Đơn giá (VNĐ)
   totalPrice Int // Thành tiền = quantity * unitPrice (VNĐ)
-  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  status     ChargeStatus @default(PENDING) // Khóa tạm bill trước khi phục vụ
+  servedAt   DateTime?    @db.Timestamptz(3)
+  voidReason String?
+  createdAt  DateTime     @default(now()) @db.Timestamptz(3)
 
   @@index([bookingId])
+  @@index([status])
   @@map("extra_charges")
   @@schema("desertvilla")
 }
@@ -194,12 +250,14 @@ model Payment {
   bookingId String
   booking   Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   amount    Int // Số tiền thanh toán (VNĐ)
+  type      PaymentType   @default(PAYMENT) // Phân loại: thanh toán / cọc / hoàn tiền / ghi nợ
   method    PaymentMethod @default(CASH)
   paidAt    DateTime      @default(now()) @db.Timestamptz(3)
   note      String?
 
   @@index([bookingId])
   @@index([paidAt])
+  @@index([type])
   @@map("payments")
   @@schema("desertvilla")
 }
@@ -224,18 +282,21 @@ model SyncLog {
 }
 
 model CashTransaction {
-  id         String        @id @default(cuid())
-  direction  CashDirection
-  category   String // VD: Thu dịch vụ lẻ, Điện nước, Giặt ủi, Lương nhân viên
-  amount     Int // Số tiền (VNĐ, số nguyên dương)
-  method     PaymentMethod @default(CASH)
-  note       String?
-  occurredAt DateTime      @default(now()) @db.Timestamptz(3)
-  createdBy  String?
-  createdAt  DateTime      @default(now()) @db.Timestamptz(3)
+  id              String        @id @default(cuid())
+  direction       CashDirection
+  category        String // VD: Thu dịch vụ lẻ, Điện nước, Giặt ủi, Lương nhân viên
+  amount          Int // Số tiền (VNĐ, số nguyên dương)
+  method          PaymentMethod @default(CASH)
+  note            String?
+  receiptImageUrl String? // Ảnh chụp hóa đơn/biên lai gốc (bắt buộc cho phiếu chi)
+  isBackdated     Boolean       @default(false) // Cờ cảnh báo nhập liệu lùi ngày
+  occurredAt      DateTime      @default(now()) @db.Timestamptz(3)
+  createdBy       String?
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
 
   @@index([direction])
   @@index([occurredAt])
+  @@index([isBackdated])
   @@map("cash_transactions")
   @@schema("desertvilla")
 }
@@ -252,7 +313,10 @@ model ShiftHandover {
   otaCollectTotal   Int      @default(0) // Tổng thu hộ OTA trong ca
   expenseCashTotal  Int      @default(0) // Tổng chi tiền mặt trong ca
   openingCash       Int      @default(0) // Tiền mặt đầu ca
+  expectedCash      Int      @default(0) // Tiền mặt lý thuyết (hệ thống tính sau khi nhân viên nộp)
   closingCash       Int      @default(0) // Tiền mặt thực tế bàn giao
+  variance          Int      @default(0) // Chênh lệch = closingCash - expectedCash
+  denominations     Json? // Bảng đếm theo mệnh giá VNĐ
   note              String?
   createdAt         DateTime @default(now()) @db.Timestamptz(3)
 
@@ -295,18 +359,50 @@ model RoomIcalFeed {
 }
 
 model AuditLog {
-  id         String   @id @default(cuid())
+  id         String        @id @default(cuid())
+  userId     String? // ID người thực hiện (bảng users)
   actorEmail String
+  severity   AuditSeverity @default(INFO) // Mức độ cảnh báo: INFO / WARN / CRITICAL
   action     String // VD: BOOKING_CREATE, BOOKING_UPDATE, BOOKING_DELETE, PAYMENT_ADD, CASH_CREATE
-  entityType String // VD: BOOKING, PAYMENT, EXTRA_CHARGE, CASH_TRANSACTION, USER, ROOM
+  entityType String // VD: BOOKING, PAYMENT, EXTRA_CHARGE, CASH_TRANSACTION, USER, ROOM, APPROVAL_REQUEST
   entityId   String?
   summary    String
+  oldValue   Json? // Giá trị trước khi thay đổi (JSON)
+  newValue   Json? // Giá trị sau khi thay đổi (JSON)
+  ipAddress  String? // IP / nguồn truy cập
+  userAgent  String? // Thiết bị / trình duyệt
   metadata   Json?
-  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  createdAt  DateTime      @default(now()) @db.Timestamptz(3)
 
   @@index([entityType])
   @@index([actorEmail])
+  @@index([userId])
+  @@index([severity])
   @@index([createdAt])
   @@map("audit_logs")
+  @@schema("desertvilla")
+}
+
+model ApprovalRequest {
+  id               String              @id @default(cuid())
+  requestType      ApprovalRequestType
+  status           ApprovalStatus      @default(PENDING_APPROVAL)
+  entityType       String // BOOKING, EXTRA_CHARGE, PAYMENT, CASH_TRANSACTION
+  entityId         String?
+  requestedById    String?
+  requestedByEmail String
+  reason           String
+  payload          Json? // Dữ liệu đề xuất thay đổi (VD: roomPrice mới, lý do hủy...)
+  reviewedById     String?
+  reviewedByEmail  String?
+  reviewNote       String?
+  reviewedAt       DateTime?           @db.Timestamptz(3)
+  createdAt        DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime            @updatedAt @db.Timestamptz(3)
+
+  @@index([status])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("approval_requests")
   @@schema("desertvilla")
 }

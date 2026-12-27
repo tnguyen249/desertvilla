@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  Check,
+  ClipboardCheck,
   Eye,
   EyeOff,
   History,
@@ -16,6 +18,10 @@ import {
   X,
 } from "lucide-react";
 import type { UserRole } from "@prisma/client";
+import {
+  APPROVAL_REQUEST_TYPE_LABELS,
+  APPROVAL_STATUS_LABELS,
+} from "@/lib/constants";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
@@ -37,6 +43,21 @@ interface AuditLogDTO {
   entityType: string;
   entityId: string | null;
   summary: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+  createdAt: string;
+}
+
+interface ApprovalRequestDTO {
+  id: string;
+  requestType: string;
+  status: "PENDING_APPROVAL" | "APPROVED" | "REJECTED";
+  entityType: string;
+  entityId: string | null;
+  requestedByEmail: string;
+  reason: string;
+  reviewedByEmail: string | null;
+  reviewNote: string | null;
   createdAt: string;
 }
 
@@ -54,11 +75,14 @@ const ENTITY_LABELS: Record<string, string> = {
   CASH_TRANSACTION: "Thu – Chi",
   USER: "Nhân viên",
   OTA_FEED: "Đồng bộ OTA",
+  APPROVAL_REQUEST: "Phê duyệt",
+  ROOM: "Phòng & Giá",
 };
 
 export function UsersAuditClient() {
-  const [tab, setTab] = useState<"users" | "audit">("users");
+  const [tab, setTab] = useState<"users" | "approvals" | "audit">("users");
   const [users, setUsers] = useState<UserDTO[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalRequestDTO[]>([]);
   const [logs, setLogs] = useState<AuditLogDTO[]>([]);
   const [entityFilter, setEntityFilter] = useState("ALL");
   const [loading, setLoading] = useState(true);
@@ -87,13 +111,15 @@ export function UsersAuditClient() {
     setLoading(true);
     setError(null);
     try {
-      const [usersRes, logsRes] = await Promise.all([
+      const [usersRes, approvalsRes, logsRes] = await Promise.all([
         fetch("/api/users", { cache: "no-store" }),
+        fetch("/api/approvals", { cache: "no-store" }),
         fetch(`/api/audit-logs?entityType=${encodeURIComponent(entityFilter)}`, {
           cache: "no-store",
         }),
       ]);
       const usersJson = await usersRes.json();
+      const approvalsJson = await approvalsRes.json();
       const logsJson = await logsRes.json();
       if (!usersRes.ok) {
         setError(usersJson.error ?? "Không thể tải danh sách nhân viên.");
@@ -104,6 +130,7 @@ export function UsersAuditClient() {
         return;
       }
       setUsers(usersJson as UserDTO[]);
+      setApprovals((approvalsJson.requests ?? []) as ApprovalRequestDTO[]);
       setLogs((logsJson.logs ?? []) as AuditLogDTO[]);
     } catch {
       setError("Không thể kết nối cơ sở dữ liệu.");
@@ -289,6 +316,20 @@ export function UsersAuditClient() {
           >
             <Users className="h-4 w-4" />
             Nhân viên ({users.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("approvals")}
+            className={cn(
+              "inline-flex items-center gap-1.5 border-b-2 px-4 py-2.5 text-sm font-medium",
+              tab === "approvals"
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            )}
+          >
+            <ClipboardCheck className="h-4 w-4" />
+            Chờ duyệt (
+            {approvals.filter((a) => a.status === "PENDING_APPROVAL").length})
           </button>
           <button
             type="button"
@@ -490,6 +531,128 @@ export function UsersAuditClient() {
               </div>
             </div>
           </section>
+        ) : tab === "approvals" ? (
+          <section className="space-y-4">
+            <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
+              {approvals.length === 0 ? (
+                <p className="p-8 text-center text-sm text-muted-foreground">
+                  Chưa có yêu cầu phê duyệt nào từ nhân viên.
+                </p>
+              ) : (
+                <div className="divide-y">
+                  {approvals.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex flex-col gap-3 px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={cn(
+                              "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                              req.status === "PENDING_APPROVAL"
+                                ? "bg-amber-100 text-amber-800"
+                                : req.status === "APPROVED"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-rose-100 text-rose-800"
+                            )}
+                          >
+                            {APPROVAL_STATUS_LABELS[req.status]}
+                          </span>
+                          <span className="font-semibold">
+                            {APPROVAL_REQUEST_TYPE_LABELS[req.requestType] ??
+                              req.requestType}
+                          </span>
+                        </div>
+                        <p className="text-sm text-foreground">{req.reason}</p>
+                        <div className="text-xs text-muted-foreground">
+                          Người gửi: {req.requestedByEmail} •{" "}
+                          {formatDateTime(req.createdAt)}
+                          {req.reviewedByEmail
+                            ? ` • Người duyệt: ${req.reviewedByEmail}`
+                            : ""}
+                        </div>
+                      </div>
+                      {req.status === "PENDING_APPROVAL" && (
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={async () => {
+                              setSaving(true);
+                              setError(null);
+                              try {
+                                const res = await fetch(
+                                  `/api/approvals/${req.id}`,
+                                  {
+                                    method: "PATCH",
+                                    headers: {
+                                      "Content-Type": "application/json",
+                                    },
+                                    body: JSON.stringify({
+                                      decision: "APPROVED",
+                                    }),
+                                  }
+                                );
+                                if (!res.ok) {
+                                  const j = await res.json();
+                                  setError(j.error ?? "Không thể duyệt yêu cầu.");
+                                  return;
+                                }
+                                setNotice("Đã phê duyệt yêu cầu.");
+                                await loadData();
+                              } finally {
+                                setSaving(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Duyệt
+                          </button>
+                          <button
+                            type="button"
+                            disabled={saving}
+                            onClick={async () => {
+                              setSaving(true);
+                              setError(null);
+                              try {
+                                const res = await fetch(
+                                  `/api/approvals/${req.id}`,
+                                  {
+                                    method: "PATCH",
+                                    headers: {
+                                      "Content-Type": "application/json",
+                                    },
+                                    body: JSON.stringify({
+                                      decision: "REJECTED",
+                                    }),
+                                  }
+                                );
+                                if (!res.ok) {
+                                  const j = await res.json();
+                                  setError(j.error ?? "Không thể từ chối yêu cầu.");
+                                  return;
+                                }
+                                setNotice("Đã từ chối yêu cầu.");
+                                await loadData();
+                              } finally {
+                                setSaving(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            Từ chối
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         ) : (
           <section className="space-y-4">
             <div className="flex flex-wrap gap-1.5">
@@ -534,6 +697,7 @@ export function UsersAuditClient() {
                         <div className="text-xs text-muted-foreground">
                           Người thực hiện: {log.actorEmail} • Mã hành động:{" "}
                           {log.action}
+                          {log.ipAddress ? ` • IP: ${log.ipAddress}` : ""}
                         </div>
                       </div>
                       <div className="whitespace-nowrap text-xs text-muted-foreground">

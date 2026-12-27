@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { BookingError } from "@/services/booking.service";
 import { syncAllRoomsIcal, syncRoomIcal } from "@/services/ota-sync.service";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     let roomId: string | undefined;
     try {

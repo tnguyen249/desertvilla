@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
 import {
   BookingError,
   deletePayment,
@@ -18,6 +19,23 @@ interface RouteParams {
 
 export async function PATCH(request: NextRequest, { params }: RouteParams) {
   try {
+    const user = await getCurrentUserRole();
+    if (isAuthConfigured() && !user) {
+      return NextResponse.json(
+        { error: "Vui lòng đăng nhập để thực hiện thao tác này." },
+        { status: 401 }
+      );
+    }
+    if (user && !isManagerOrAdmin(user.role)) {
+      return NextResponse.json(
+        {
+          error:
+            "Chỉ Quản lý / Quản trị viên mới được chỉnh sửa giao dịch thanh toán đã thu. Vui lòng gửi yêu cầu phê duyệt.",
+        },
+        { status: 403 }
+      );
+    }
+
     const { id, paymentId } = await params;
     const body = await request.json();
     const parsed = updatePaymentSchema.safeParse(body);
@@ -32,12 +50,20 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       );
     }
 
+    const oldPayment = await prisma.payment.findFirst({
+      where: { id: paymentId, bookingId: id },
+      select: { amount: true, method: true, note: true },
+    });
+
     const updated = await updatePayment(id, paymentId, parsed.data);
     await writeAuditLog({
+      request,
       action: "PAYMENT_UPDATE",
       entityType: "PAYMENT",
       entityId: paymentId,
       summary: `Sửa giao dịch thanh toán đơn ${updated?.bookingCode ?? id} (${parsed.data.amount !== undefined ? `${parsed.data.amount.toLocaleString("vi-VN")} ₫` : "cập nhật ghi chú/phương thức"})`,
+      oldValue: oldPayment ?? null,
+      newValue: parsed.data,
     });
     return NextResponse.json(updated);
   } catch (error) {
@@ -55,34 +81,40 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
   }
 }
 
-export async function DELETE(_request: NextRequest, { params }: RouteParams) {
+export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
-    if (isAuthConfigured()) {
-      const user = await getCurrentUserRole();
-      if (!user) {
-        return NextResponse.json(
-          { error: "Vui lòng đăng nhập để thực hiện thao tác này." },
-          { status: 401 }
-        );
-      }
-      if (!isManagerOrAdmin(user.role)) {
-        return NextResponse.json(
-          {
-            error:
-              "Chỉ Quản lý / Quản trị viên mới được xóa giao dịch thanh toán đã thu.",
-          },
-          { status: 403 }
-        );
-      }
+    const user = await getCurrentUserRole();
+    if (isAuthConfigured() && !user) {
+      return NextResponse.json(
+        { error: "Vui lòng đăng nhập để thực hiện thao tác này." },
+        { status: 401 }
+      );
+    }
+    if (user && !isManagerOrAdmin(user.role)) {
+      return NextResponse.json(
+        {
+          error:
+            "Chỉ Quản lý / Quản trị viên mới được xóa giao dịch thanh toán đã thu.",
+        },
+        { status: 403 }
+      );
     }
 
     const { id, paymentId } = await params;
+    const oldPayment = await prisma.payment.findFirst({
+      where: { id: paymentId, bookingId: id },
+      select: { amount: true, method: true, note: true, paidAt: true },
+    });
     const updated = await deletePayment(id, paymentId);
     await writeAuditLog({
+      request,
       action: "PAYMENT_DELETE",
       entityType: "PAYMENT",
       entityId: paymentId,
       summary: `Xóa giao dịch thanh toán (ID: ${paymentId}) khỏi đơn ${updated?.bookingCode ?? id}`,
+      oldValue: oldPayment
+        ? { ...oldPayment, paidAt: oldPayment.paidAt.toISOString() }
+        : null,
     });
     return NextResponse.json(updated);
   } catch (error) {

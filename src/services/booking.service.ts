@@ -1,8 +1,10 @@
 import {
   BookingSource,
   BookingStatus,
+  ChargeStatus,
   HousekeepingStatus,
   PaymentMethod,
+  PaymentType,
   Prisma,
 } from "@prisma/client";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
@@ -147,6 +149,7 @@ export interface CreateBookingInput {
   guestPhone?: string | null;
   guestEmail?: string | null;
   guestIdNumber?: string | null;
+  guestIdImageUrl?: string | null;
   guestNationality?: string;
   checkInDate: string;
   checkOutDate: string;
@@ -165,6 +168,20 @@ export async function createBooking(input: CreateBookingInput) {
   const checkOut = toCheckOutDateTime(input.checkOutDate);
   validateDateRange(checkIn, checkOut);
 
+  const normalizedIdNumber = input.guestIdNumber?.trim() || null;
+  const normalizedIdImageUrl = input.guestIdImageUrl?.trim() || null;
+  if (
+    input.status === BookingStatus.CHECKED_IN &&
+    !normalizedIdNumber &&
+    !normalizedIdImageUrl
+  ) {
+    throw new BookingError(
+      "Bắt buộc nhập số CCCD/Hộ chiếu hoặc đính kèm ảnh giấy tờ tùy thân khi nhận phòng ngay.",
+      400
+    );
+  }
+
+  const isBackdated = input.checkInDate < getTodayVnDateString();
   const nights = calculateNights(checkIn, checkOut);
   const totalAmount = nights * input.roomPrice;
   const initialPayment = input.initialPaymentAmount ?? 0;
@@ -177,9 +194,12 @@ export async function createBooking(input: CreateBookingInput) {
     if (!room) {
       throw new BookingError("Không tìm thấy phòng đã chọn.", 404);
     }
-    if (room.housekeepingStatus === HousekeepingStatus.MAINTENANCE) {
+    if (
+      room.housekeepingStatus === HousekeepingStatus.MAINTENANCE ||
+      room.housekeepingStatus === HousekeepingStatus.OOO
+    ) {
       throw new BookingError(
-        `Phòng ${room.roomNumber} hiện đang Bảo trì. Vui lòng chọn phòng khác hoặc chuyển phòng sang Sẵn sàng trước.`,
+        `Phòng ${room.roomNumber} hiện đang ${room.housekeepingStatus === HousekeepingStatus.OOO ? "Ngừng bán (OOO)" : "Bảo trì"}. Vui lòng chọn phòng khác hoặc chuyển phòng sang Sẵn sàng trước.`,
         409
       );
     }
@@ -192,7 +212,6 @@ export async function createBooking(input: CreateBookingInput) {
 
     // Tự động tái sử dụng hồ sơ khách quen theo CCCD hoặc SĐT
     const normalizedPhone = input.guestPhone?.trim() || null;
-    const normalizedIdNumber = input.guestIdNumber?.trim() || null;
     let guest = null as { id: string } | null;
 
     if (normalizedIdNumber || normalizedPhone) {
@@ -219,6 +238,7 @@ export async function createBooking(input: CreateBookingInput) {
             phone: normalizedPhone ?? existingGuest.phone,
             email: input.guestEmail?.trim() || existingGuest.email,
             idNumber: normalizedIdNumber ?? existingGuest.idNumber,
+            idImageUrl: normalizedIdImageUrl ?? existingGuest.idImageUrl,
             nationality: input.guestNationality || existingGuest.nationality,
           },
           select: { id: true },
@@ -233,6 +253,7 @@ export async function createBooking(input: CreateBookingInput) {
           phone: normalizedPhone,
           email: input.guestEmail?.trim() || null,
           idNumber: normalizedIdNumber,
+          idImageUrl: normalizedIdImageUrl,
           nationality: input.guestNationality || "Việt Nam",
         },
         select: { id: true },
@@ -253,6 +274,7 @@ export async function createBooking(input: CreateBookingInput) {
         paidAmount: initialPayment,
         source: input.source,
         status: input.status ?? BookingStatus.CONFIRMED,
+        isBackdated,
         notes: input.notes || null,
         ...(initialPayment > 0
           ? {
@@ -291,6 +313,7 @@ export interface UpdateBookingInput {
     phone?: string | null;
     email?: string | null;
     idNumber?: string | null;
+    idImageUrl?: string | null;
     nationality?: string;
     notes?: string | null;
   };
@@ -308,7 +331,7 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
     const existing = await tx.booking.findUnique({
       where: { id },
       include: {
-        extraCharges: { select: { totalPrice: true } },
+        extraCharges: { select: { totalPrice: true, status: true } },
         guest: true,
       },
     });
@@ -337,9 +360,12 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
       if (!targetRoom) {
         throw new BookingError("Không tìm thấy phòng muốn chuyển đến.", 404);
       }
-      if (targetRoom.housekeepingStatus === HousekeepingStatus.MAINTENANCE) {
+      if (
+        targetRoom.housekeepingStatus === HousekeepingStatus.MAINTENANCE ||
+        targetRoom.housekeepingStatus === HousekeepingStatus.OOO
+      ) {
         throw new BookingError(
-          `Phòng ${targetRoom.roomNumber} hiện đang Bảo trì, không thể chuyển đơn sang phòng này.`,
+          `Phòng ${targetRoom.roomNumber} hiện đang ${targetRoom.housekeepingStatus === HousekeepingStatus.OOO ? "Ngừng bán (OOO)" : "Bảo trì"}, không thể chuyển đơn sang phòng này.`,
           409
         );
       }
@@ -360,11 +386,31 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
     }
 
     const nights = calculateNights(nextCheckIn, nextCheckOut);
-    const extraTotal = existing.extraCharges.reduce(
-      (sum, charge) => sum + charge.totalPrice,
-      0
-    );
+    const extraTotal = existing.extraCharges
+      .filter((charge) => charge.status !== ChargeStatus.VOIDED)
+      .reduce((sum, charge) => sum + charge.totalPrice, 0);
     const nextTotalAmount = nights * nextRoomPrice + extraTotal;
+
+    const effectiveIdNumber =
+      input.guest?.idNumber !== undefined
+        ? input.guest.idNumber?.trim() || null
+        : existing.guest.idNumber;
+    const effectiveIdImageUrl =
+      input.guest?.idImageUrl !== undefined
+        ? input.guest.idImageUrl?.trim() || null
+        : existing.guest.idImageUrl;
+
+    if (
+      existing.status !== BookingStatus.CHECKED_IN &&
+      nextStatus === BookingStatus.CHECKED_IN &&
+      !effectiveIdNumber &&
+      !effectiveIdImageUrl
+    ) {
+      throw new BookingError(
+        "Bắt buộc nhập số CCCD/Hộ chiếu hoặc đính kèm ảnh giấy tờ tùy thân trước khi nhận phòng.",
+        400
+      );
+    }
 
     let nextGuestId = existing.guestId;
     if (input.guest) {
@@ -372,6 +418,10 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
       const cleanPhone = input.guest.phone?.trim() || null;
       const cleanEmail = input.guest.email?.trim() || null;
       const cleanIdNumber = input.guest.idNumber?.trim() || null;
+      const cleanIdImageUrl =
+        input.guest.idImageUrl !== undefined
+          ? input.guest.idImageUrl?.trim() || null
+          : existing.guest.idImageUrl;
       const cleanNationality =
         input.guest.nationality?.trim() || existing.guest.nationality || "Việt Nam";
       const cleanNotes =
@@ -387,6 +437,7 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
             phone: cleanPhone,
             email: cleanEmail,
             idNumber: cleanIdNumber,
+            idImageUrl: cleanIdImageUrl,
             nationality: cleanNationality,
             notes: cleanNotes,
           },
@@ -401,6 +452,7 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
             phone: cleanPhone,
             email: cleanEmail,
             idNumber: cleanIdNumber,
+            idImageUrl: cleanIdImageUrl,
             nationality: cleanNationality,
             notes: cleanNotes,
           },
@@ -509,6 +561,7 @@ export async function addExtraCharge(
         quantity: input.quantity,
         unitPrice: input.unitPrice,
         totalPrice: lineTotal,
+        status: ChargeStatus.PENDING,
       },
     });
 
@@ -530,14 +583,13 @@ async function recalculateBookingTotal(
 ) {
   const booking = await tx.booking.findUnique({
     where: { id: bookingId },
-    include: { extraCharges: { select: { totalPrice: true } } },
+    include: { extraCharges: { select: { totalPrice: true, status: true } } },
   });
   if (!booking) return;
   const nights = calculateNights(booking.checkIn, booking.checkOut);
-  const extraTotal = booking.extraCharges.reduce(
-    (sum, item) => sum + item.totalPrice,
-    0
-  );
+  const extraTotal = booking.extraCharges
+    .filter((item) => item.status !== ChargeStatus.VOIDED)
+    .reduce((sum, item) => sum + item.totalPrice, 0);
   await tx.booking.update({
     where: { id: bookingId },
     data: { totalAmount: nights * booking.roomPrice + extraTotal },
@@ -561,7 +613,13 @@ async function recalculateBookingPaidAmount(
 export async function updateExtraCharge(
   bookingId: string,
   chargeId: string,
-  input: { itemName?: string; quantity?: number; unitPrice?: number }
+  input: {
+    itemName?: string;
+    quantity?: number;
+    unitPrice?: number;
+    status?: ChargeStatus;
+    voidReason?: string | null;
+  }
 ) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.extraCharge.findFirst({
@@ -573,6 +631,7 @@ export async function updateExtraCharge(
 
     const nextQty = input.quantity ?? existing.quantity;
     const nextUnitPrice = input.unitPrice ?? existing.unitPrice;
+    const nextStatus = input.status ?? existing.status;
     await tx.extraCharge.update({
       where: { id: chargeId },
       data: {
@@ -580,6 +639,13 @@ export async function updateExtraCharge(
         quantity: nextQty,
         unitPrice: nextUnitPrice,
         totalPrice: nextQty * nextUnitPrice,
+        status: nextStatus,
+        ...(nextStatus === ChargeStatus.SERVED && !existing.servedAt
+          ? { servedAt: new Date() }
+          : {}),
+        ...(input.voidReason !== undefined
+          ? { voidReason: input.voidReason || null }
+          : {}),
       },
     });
 
@@ -611,7 +677,12 @@ export async function deleteExtraCharge(bookingId: string, chargeId: string) {
 
 export async function addPayment(
   bookingId: string,
-  input: { amount: number; method: PaymentMethod; note?: string | null }
+  input: {
+    amount: number;
+    type?: PaymentType;
+    method: PaymentMethod;
+    note?: string | null;
+  }
 ) {
   return prisma.$transaction(async (tx) => {
     const booking = await tx.booking.findUnique({
@@ -626,6 +697,7 @@ export async function addPayment(
       data: {
         bookingId,
         amount: input.amount,
+        type: input.type ?? PaymentType.PAYMENT,
         method: input.method,
         note: input.note || null,
       },
@@ -643,7 +715,12 @@ export async function addPayment(
 export async function updatePayment(
   bookingId: string,
   paymentId: string,
-  input: { amount?: number; method?: PaymentMethod; note?: string | null }
+  input: {
+    amount?: number;
+    type?: PaymentType;
+    method?: PaymentMethod;
+    note?: string | null;
+  }
 ) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.payment.findFirst({
@@ -657,6 +734,7 @@ export async function updatePayment(
       where: { id: paymentId },
       data: {
         amount: input.amount ?? existing.amount,
+        type: input.type ?? existing.type,
         method: input.method ?? existing.method,
         note: input.note !== undefined ? input.note || null : existing.note,
       },

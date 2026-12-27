@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { validateSafeIcalUrl } from "@/lib/url-safety";
 import { writeAuditLog } from "@/lib/audit";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 
 const createFeedSchema = z.object({
   roomId: z.string().min(1, "Vui lòng chọn phòng."),
@@ -12,6 +13,13 @@ const createFeedSchema = z.object({
 });
 
 export async function GET(request: NextRequest) {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     const { searchParams } = new URL(request.url);
     const roomId = searchParams.get("roomId");
@@ -33,6 +41,13 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     const body = await request.json();
     const parsed = createFeedSchema.safeParse(body);

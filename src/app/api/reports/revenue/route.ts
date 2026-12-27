@@ -13,6 +13,7 @@ import {
   calculateNights,
   getTodayVnDateString,
 } from "@/services/booking.service";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -200,6 +201,13 @@ function resolvePeriodDates(searchParams: URLSearchParams) {
 }
 
 export async function GET(request: NextRequest) {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     const { searchParams } = new URL(request.url);
     const {

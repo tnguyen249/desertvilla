@@ -34,6 +34,7 @@ export interface GuestDTO {
   phone: string | null;
   email: string | null;
   idNumber: string | null;
+  idImageUrl?: string | null;
   nationality: string;
   notes: string | null;
 }
@@ -45,6 +46,9 @@ export interface ExtraChargeDTO {
   quantity: number;
   unitPrice: number;
   totalPrice: number;
+  status?: "PENDING" | "SERVED" | "VOIDED";
+  servedAt?: string | null;
+  voidReason?: string | null;
   createdAt: string;
 }
 
@@ -52,6 +56,7 @@ export interface PaymentDTO {
   id: string;
   bookingId: string;
   amount: number;
+  type?: "PAYMENT" | "DEPOSIT" | "REFUND" | "DEBT";
   method: PaymentMethod;
   paidAt: string;
   note: string | null;
@@ -73,6 +78,7 @@ export interface BookingDTO {
   paidAmount: number;
   source: BookingSource;
   status: BookingStatus;
+  isBackdated?: boolean;
   externalId: string | null;
   notes: string | null;
   extraCharges: ExtraChargeDTO[];

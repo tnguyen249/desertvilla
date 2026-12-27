@@ -8,7 +8,7 @@ import {
   getTodayVnDateString,
 } from "@/services/booking.service";
 import { createCashTransactionSchema } from "@/lib/validations";
-import { getCurrentUserRole } from "@/lib/auth";
+import { getCurrentUserRole, isManagerOrAdmin } from "@/lib/auth";
 import { getDaily17hCutoffWindow } from "@/lib/business-day";
 import { writeAuditLog } from "@/lib/audit";
 
@@ -111,11 +111,17 @@ export async function GET(request: NextRequest) {
     const expectedCashInDrawer =
       bookingIncomeByMethod.CASH + otherIncomeCashTotal - expenseCashTotal;
 
+    const currentUser = await getCurrentUserRole();
+    const isBlindClose = Boolean(
+      currentUser && !isManagerOrAdmin(currentUser.role)
+    );
+
     return NextResponse.json({
       range,
       startDate: startStr,
       todayStr,
       windowLabel,
+      isBlindClose,
       summary: {
         bookingIncomeTotal,
         otherIncomeTotal,
@@ -123,7 +129,8 @@ export async function GET(request: NextRequest) {
         expenseTotal,
         netCashFlow,
         expenseCashTotal,
-        expectedCashInDrawer,
+        // Mục 4: Chốt ca mù — ẩn số tiền lý thuyết tại két trước khi nhân viên chốt ca
+        expectedCashInDrawer: isBlindClose ? null : expectedCashInDrawer,
         bookingIncomeByMethod,
       },
       transactions: allTransactions.slice(0, 200),
@@ -153,9 +160,17 @@ export async function POST(request: NextRequest) {
     }
 
     const currentUser = await getCurrentUserRole();
-    const occurredAt = parsed.data.occurredAt
+    const now = new Date();
+    const parsedOccurredAt = parsed.data.occurredAt
       ? new Date(parsed.data.occurredAt)
-      : new Date();
+      : now;
+    const occurredAt = Number.isNaN(parsedOccurredAt.getTime())
+      ? now
+      : parsedOccurredAt;
+
+    // Khóa thời gian thực: gắn cờ cảnh báo nếu nhập liệu lùi quá 2 giờ so với thời điểm hiện tại
+    const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+    const isBackdated = now.getTime() - occurredAt.getTime() > TWO_HOURS_MS;
 
     const created = await prisma.cashTransaction.create({
       data: {
@@ -164,16 +179,28 @@ export async function POST(request: NextRequest) {
         amount: parsed.data.amount,
         method: parsed.data.method,
         note: parsed.data.note || null,
-        occurredAt: Number.isNaN(occurredAt.getTime()) ? new Date() : occurredAt,
+        receiptImageUrl: parsed.data.receiptImageUrl || null,
+        isBackdated,
+        occurredAt,
         createdBy: currentUser?.email ?? null,
       },
     });
 
     await writeAuditLog({
-      action: "CASH_CREATE",
+      request,
+      action: isBackdated ? "CASH_CREATE_BACKDATED" : "CASH_CREATE",
       entityType: "CASH_TRANSACTION",
       entityId: created.id,
-      summary: `${created.direction === "INCOME" ? "Phiếu thu" : "Phiếu chi"} "${created.category}" ${created.amount.toLocaleString("vi-VN")} ₫ (${created.method})`,
+      summary: `${isBackdated ? "[LÙI NGÀY] " : ""}${created.direction === "INCOME" ? "Phiếu thu" : "Phiếu chi"} "${created.category}" ${created.amount.toLocaleString("vi-VN")} ₫ (${created.method})`,
+      newValue: {
+        direction: created.direction,
+        category: created.category,
+        amount: created.amount,
+        method: created.method,
+        hasReceipt: Boolean(created.receiptImageUrl),
+        isBackdated,
+        occurredAt: created.occurredAt.toISOString(),
+      },
     });
 
     return NextResponse.json(created, { status: 201 });

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { AuditSeverity } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import {
@@ -6,10 +7,11 @@ import {
   isAuthConfigured,
   isManagerOrAdmin,
 } from "@/lib/auth";
+import { writeAuditLog } from "@/lib/audit";
 
 const updateRoomSchema = z.object({
   housekeepingStatus: z
-    .enum(["CLEAN", "DIRTY", "INSPECTING", "MAINTENANCE"])
+    .enum(["CLEAN", "DIRTY", "INSPECTING", "MAINTENANCE", "OOO"])
     .optional(),
   maintenanceNote: z.string().trim().nullable().optional(),
   roomNumber: z.string().trim().min(1).optional(),
@@ -34,32 +36,71 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       );
     }
 
+    const user = await getCurrentUserRole();
     const isMetadataEdit =
       parsed.data.roomNumber !== undefined ||
       parsed.data.zone !== undefined ||
       parsed.data.roomTypeId !== undefined;
 
-    if (isMetadataEdit && isAuthConfigured()) {
-      const user = await getCurrentUserRole();
-      if (!user || !isManagerOrAdmin(user.role)) {
+    if (isMetadataEdit) {
+      if (isAuthConfigured() && !user) {
         return NextResponse.json(
-          { error: "Chỉ Quản lý / Quản trị viên mới được chỉnh sửa thông tin phòng." },
+          { error: "Vui lòng đăng nhập để thực hiện thao tác này." },
+          { status: 401 }
+        );
+      }
+      if (user && !isManagerOrAdmin(user.role)) {
+        return NextResponse.json(
+          {
+            error:
+              "Chỉ Quản lý / Quản trị viên mới được chỉnh sửa thông tin phòng.",
+          },
           { status: 403 }
         );
       }
     }
 
+    const existing = await prisma.room.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        roomNumber: true,
+        housekeepingStatus: true,
+        maintenanceNote: true,
+      },
+    });
+    if (!existing) {
+      return NextResponse.json(
+        { error: "Không tìm thấy phòng." },
+        { status: 404 }
+      );
+    }
+
+    const nextStatus = parsed.data.housekeepingStatus;
+    const isAbnormalStatus = nextStatus === "MAINTENANCE" || nextStatus === "OOO";
+    const effectiveNote =
+      parsed.data.maintenanceNote !== undefined
+        ? parsed.data.maintenanceNote?.trim() || ""
+        : existing.maintenanceNote?.trim() || "";
+
+    if (isAbnormalStatus && !effectiveNote) {
+      return NextResponse.json(
+        {
+          error:
+            "Bắt buộc nhập lý do cụ thể khi chuyển phòng sang Bảo trì hoặc Ngừng bán (OOO).",
+        },
+        { status: 400 }
+      );
+    }
+
     const updated = await prisma.room.update({
       where: { id },
       data: {
-        ...(parsed.data.housekeepingStatus !== undefined
-          ? { housekeepingStatus: parsed.data.housekeepingStatus }
-          : {}),
+        ...(nextStatus !== undefined ? { housekeepingStatus: nextStatus } : {}),
         ...(parsed.data.maintenanceNote !== undefined
           ? { maintenanceNote: parsed.data.maintenanceNote || null }
           : {}),
-        ...(parsed.data.housekeepingStatus === "CLEAN" &&
-        parsed.data.maintenanceNote === undefined
+        ...(nextStatus === "CLEAN" && parsed.data.maintenanceNote === undefined
           ? { maintenanceNote: null }
           : {}),
         ...(parsed.data.roomNumber !== undefined
@@ -73,6 +114,39 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
       include: { roomType: true },
     });
 
+    if (isAbnormalStatus && existing.housekeepingStatus !== nextStatus) {
+      await writeAuditLog({
+        request,
+        severity: AuditSeverity.CRITICAL,
+        action: nextStatus === "OOO" ? "ROOM_SET_OOO" : "ROOM_SET_MAINTENANCE",
+        entityType: "ROOM",
+        entityId: updated.id,
+        summary: `[CẢNH BÁO CAO] Chuyển phòng ${updated.roomNumber} sang ${nextStatus === "OOO" ? "Ngừng bán (OOO)" : "Bảo trì"} — Lý do: ${effectiveNote}`,
+        oldValue: {
+          housekeepingStatus: existing.housekeepingStatus,
+          maintenanceNote: existing.maintenanceNote,
+        },
+        newValue: {
+          housekeepingStatus: updated.housekeepingStatus,
+          maintenanceNote: updated.maintenanceNote,
+        },
+      });
+    } else if (
+      nextStatus !== undefined &&
+      existing.housekeepingStatus !== nextStatus
+    ) {
+      await writeAuditLog({
+        request,
+        severity: AuditSeverity.INFO,
+        action: "ROOM_STATUS_UPDATE",
+        entityType: "ROOM",
+        entityId: updated.id,
+        summary: `Chuyển trạng thái phòng ${updated.roomNumber}: ${existing.housekeepingStatus} → ${nextStatus}`,
+        oldValue: { housekeepingStatus: existing.housekeepingStatus },
+        newValue: { housekeepingStatus: nextStatus },
+      });
+    }
+
     return NextResponse.json(updated);
   } catch (error) {
     console.error("Lỗi cập nhật phòng:", error);
@@ -83,16 +157,20 @@ export async function PATCH(request: NextRequest, { params }: RouteParams) {
   }
 }
 
-export async function DELETE(_request: NextRequest, { params }: RouteParams) {
+export async function DELETE(request: NextRequest, { params }: RouteParams) {
   try {
-    if (isAuthConfigured()) {
-      const user = await getCurrentUserRole();
-      if (!user || !isManagerOrAdmin(user.role)) {
-        return NextResponse.json(
-          { error: "Chỉ Quản lý / Quản trị viên mới được xóa phòng." },
-          { status: 403 }
-        );
-      }
+    const user = await getCurrentUserRole();
+    if (isAuthConfigured() && !user) {
+      return NextResponse.json(
+        { error: "Vui lòng đăng nhập để thực hiện thao tác này." },
+        { status: 401 }
+      );
+    }
+    if (user && !isManagerOrAdmin(user.role)) {
+      return NextResponse.json(
+        { error: "Chỉ Quản lý / Quản trị viên mới được xóa phòng." },
+        { status: 403 }
+      );
     }
 
     const { id } = await params;
@@ -106,7 +184,16 @@ export async function DELETE(_request: NextRequest, { params }: RouteParams) {
       );
     }
 
-    await prisma.room.delete({ where: { id } });
+    const deleted = await prisma.room.delete({ where: { id } });
+    await writeAuditLog({
+      request,
+      severity: AuditSeverity.CRITICAL,
+      action: "ROOM_DELETE",
+      entityType: "ROOM",
+      entityId: id,
+      summary: `Xóa phòng ${deleted.roomNumber}`,
+      oldValue: { roomNumber: deleted.roomNumber, zone: deleted.zone },
+    });
     return NextResponse.json({ message: "Đã xóa phòng." });
   } catch (error) {
     console.error("Lỗi xóa phòng:", error);

@@ -25,12 +25,14 @@ const STATUS_BADGE_CLASSES: Record<HousekeepingStatus, string> = {
   INSPECTING: "bg-amber-100 text-amber-800 border-amber-200",
   CLEAN: "bg-emerald-100 text-emerald-800 border-emerald-200",
   MAINTENANCE: "bg-slate-200 text-slate-800 border-slate-300",
+  OOO: "bg-rose-200 text-rose-900 border-rose-300",
 };
 
 const PRIORITY_ORDER: Record<HousekeepingStatus, number> = {
   DIRTY: 0,
   INSPECTING: 1,
   MAINTENANCE: 2,
+  OOO: 2,
   CLEAN: 3,
 };
 
@@ -123,6 +125,7 @@ export function HousekeepingClient() {
       INSPECTING: 0,
       CLEAN: 0,
       MAINTENANCE: 0,
+      OOO: 0,
     };
     for (const r of rooms) {
       result[r.housekeepingStatus] += 1;
@@ -386,16 +389,42 @@ export function HousekeepingClient() {
                       <button
                         type="button"
                         disabled={updatingId === room.id}
-                        onClick={() =>
+                        onClick={() => {
+                          if (!maintenanceNoteDraft.trim()) {
+                            setError(
+                              "Bắt buộc nhập lý do cụ thể trước khi chuyển sang Bảo trì."
+                            );
+                            return;
+                          }
                           updateStatus(
                             room,
                             "MAINTENANCE",
-                            maintenanceNoteDraft.trim() || "Cần kiểm tra bảo trì"
-                          )
-                        }
+                            maintenanceNoteDraft.trim()
+                          );
+                        }}
                         className="rounded-md bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                       >
                         Lưu bảo trì
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingId === room.id}
+                        onClick={() => {
+                          if (!maintenanceNoteDraft.trim()) {
+                            setError(
+                              "Bắt buộc nhập lý do cụ thể trước khi khóa phòng Ngừng bán (OOO)."
+                            );
+                            return;
+                          }
+                          updateStatus(
+                            room,
+                            "OOO",
+                            maintenanceNoteDraft.trim()
+                          );
+                        }}
+                        className="rounded-md bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-800"
+                      >
+                        Khóa phòng (OOO)
                       </button>
                       <button
                         type="button"

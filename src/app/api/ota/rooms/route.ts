@@ -1,7 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 
 export async function GET() {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     const [rooms, logs] = await Promise.all([
       prisma.room.findMany({

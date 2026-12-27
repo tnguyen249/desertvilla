@@ -14,6 +14,7 @@ import {
   getTodayVnDateString,
 } from "@/services/booking.service";
 import { getDaily17hCutoffWindow } from "@/lib/business-day";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 
 /**
  * Đếm số đêm lưu trú của 1 đơn đặt phòng nằm trong đoạn ngày [periodStartStr, periodEndInclusiveStr]
@@ -41,6 +42,13 @@ function countNightsInPeriod(
 }
 
 export async function GET(request: NextRequest) {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
   try {
     const { searchParams } = new URL(request.url);
     const rawRange = searchParams.get("range");

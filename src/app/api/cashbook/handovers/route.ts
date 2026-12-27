@@ -1,11 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
-import { BookingStatus, CashDirection, PaymentMethod } from "@prisma/client";
+import {
+  AuditSeverity,
+  BookingStatus,
+  CashDirection,
+  PaymentMethod,
+} from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createShiftHandoverSchema } from "@/lib/validations";
 import { parseVnDateTimeInput } from "@/lib/business-day";
+import { checkPrivilegedApiAccess } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 
 export async function GET() {
+  const access = await checkPrivilegedApiAccess();
+  if (!access.ok) {
+    return NextResponse.json(
+      { error: access.error },
+      { status: access.status }
+    );
+  }
+
   try {
     const handovers = await prisma.shiftHandover.findMany({
       orderBy: { closedAt: "desc" },
@@ -27,7 +41,10 @@ export async function POST(request: NextRequest) {
     const parsed = createShiftHandoverSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
-        { error: parsed.error.issues[0]?.message ?? "Dữ liệu chốt ca không hợp lệ." },
+        {
+          error:
+            parsed.error.issues[0]?.message ?? "Dữ liệu chốt ca không hợp lệ.",
+        },
         { status: 400 }
       );
     }
@@ -42,7 +59,10 @@ export async function POST(request: NextRequest) {
     }
     if (openedAt > closedAt) {
       return NextResponse.json(
-        { error: "Thời gian bắt đầu ca không được lớn hơn thời điểm chốt ca hiện tại." },
+        {
+          error:
+            "Thời gian bắt đầu ca không được lớn hơn thời điểm chốt ca hiện tại.",
+        },
         { status: 400 }
       );
     }
@@ -57,7 +77,6 @@ export async function POST(request: NextRequest) {
         },
         select: { amount: true, method: true },
       }),
-      // Lấy tất cả phương thức thanh toán của phiếu thu/chi trong ca (không bỏ sót chuyển khoản/thẻ)
       prisma.cashTransaction.findMany({
         where: {
           occurredAt: { gte: openedAt, lte: closedAt },
@@ -85,6 +104,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Mục 4: Chốt ca mù (Blind Cash Close)
+    // Nếu nhân viên nhập bảng mệnh giá, hệ thống tự cộng tổng chính xác từ số tờ × mệnh giá
+    let closingCash = parsed.data.closingCash;
+    if (parsed.data.denominations) {
+      closingCash = Object.entries(parsed.data.denominations).reduce(
+        (sum, [denomStr, count]) => sum + Number(denomStr) * Number(count || 0),
+        0
+      );
+    }
+
+    const expectedCash =
+      parsed.data.openingCash + totals.CASH - expenseCashTotal;
+    const variance = closingCash - expectedCash;
+
     const handover = await prisma.shiftHandover.create({
       data: {
         shiftName: parsed.data.shiftName,
@@ -97,16 +130,30 @@ export async function POST(request: NextRequest) {
         otaCollectTotal: totals.OTA_COLLECT,
         expenseCashTotal,
         openingCash: parsed.data.openingCash,
-        closingCash: parsed.data.closingCash,
+        expectedCash,
+        closingCash,
+        variance,
+        ...(parsed.data.denominations
+          ? { denominations: parsed.data.denominations }
+          : {}),
         note: parsed.data.note || null,
       },
     });
 
     await writeAuditLog({
-      action: "SHIFT_HANDOVER_CREATE",
+      request,
+      severity: variance !== 0 ? AuditSeverity.WARN : AuditSeverity.INFO,
+      action:
+        variance !== 0 ? "SHIFT_HANDOVER_VARIANCE" : "SHIFT_HANDOVER_CREATE",
       entityType: "CASH_TRANSACTION",
       entityId: handover.id,
-      summary: `Chốt ca "${handover.shiftName}" (${handover.staffName}) — Thu TM: ${handover.cashTotal.toLocaleString("vi-VN")} ₫, CK: ${handover.bankTransferTotal.toLocaleString("vi-VN")} ₫`,
+      summary: `Chốt ca mù "${handover.shiftName}" (${handover.staffName}) — Thực đếm: ${closingCash.toLocaleString("vi-VN")} ₫ | Lý thuyết: ${expectedCash.toLocaleString("vi-VN")} ₫ | Chênh lệch: ${variance > 0 ? "+" : ""}${variance.toLocaleString("vi-VN")} ₫`,
+      newValue: {
+        openingCash: handover.openingCash,
+        expectedCash,
+        closingCash,
+        variance,
+      },
     });
 
     return NextResponse.json(handover, { status: 201 });

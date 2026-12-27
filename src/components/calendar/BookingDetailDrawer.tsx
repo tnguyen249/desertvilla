@@ -24,6 +24,7 @@ import {
   BOOKING_STATUS_BADGE_CLASSES,
   BOOKING_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
+  PAYMENT_TYPE_LABELS,
   QUICK_EXTRA_CHARGES,
 } from "@/lib/constants";
 import {
@@ -92,6 +93,9 @@ export function BookingDetailDrawer({
 
   // Form ghi nhận thanh toán
   const [paymentAmount, setPaymentAmount] = useState(0);
+  const [paymentType, setPaymentType] = useState<
+    "PAYMENT" | "DEPOSIT" | "REFUND" | "DEBT"
+  >("PAYMENT");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
   const [paymentNote, setPaymentNote] = useState("");
 
@@ -136,10 +140,9 @@ export function BookingDetailDrawer({
 
   if (!booking) return null;
 
-  const extraTotal = booking.extraCharges.reduce(
-    (sum, item) => sum + item.totalPrice,
-    0
-  );
+  const extraTotal = booking.extraCharges
+    .filter((item) => item.status !== "VOIDED")
+    .reduce((sum, item) => sum + item.totalPrice, 0);
   const roomSubtotal = Math.max(0, booking.totalAmount - extraTotal);
   const remainingAmount = Math.max(0, booking.totalAmount - booking.paidAmount);
   const vietQrCfg = getVietQrConfig();
@@ -148,6 +151,7 @@ export function BookingDetailDrawer({
       ? buildVietQrUrl({
           amount: remainingAmount,
           bookingCode: booking.bookingCode,
+          roomNumber: booking.room.roomNumber,
         })
       : null;
 
@@ -320,6 +324,7 @@ export function BookingDetailDrawer({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           amount: paymentAmount,
+          type: paymentType,
           method: paymentMethod,
           note: paymentNote || null,
         }),
@@ -847,7 +852,7 @@ export function BookingDetailDrawer({
                           <input
                             type="number"
                             min={0}
-                            step={5000}
+                            step={1}
                             value={editChargePrice}
                             onChange={(e) => setEditChargePrice(Number(e.target.value))}
                             className="rounded border bg-background px-2.5 py-1.5 text-sm"
@@ -956,7 +961,7 @@ export function BookingDetailDrawer({
                 <input
                   type="number"
                   min={0}
-                  step={5000}
+                  step={1}
                   value={chargeUnitPrice}
                   onChange={(e) => setChargeUnitPrice(Number(e.target.value))}
                   placeholder="Đơn giá (₫)"
@@ -992,7 +997,7 @@ export function BookingDetailDrawer({
                           <input
                             type="number"
                             min={1}
-                            step={10000}
+                            step={1}
                             value={editPaymentAmount}
                             onChange={(e) =>
                               setEditPaymentAmount(Number(e.target.value))
@@ -1045,8 +1050,22 @@ export function BookingDetailDrawer({
                         className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
                       >
                         <div>
-                          <div className="font-medium">
-                            {PAYMENT_METHOD_LABELS[payment.method]}
+                          <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                            <span>{PAYMENT_METHOD_LABELS[payment.method]}</span>
+                            {payment.type && payment.type !== "PAYMENT" && (
+                              <span
+                                className={cn(
+                                  "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                                  payment.type === "DEPOSIT"
+                                    ? "bg-blue-100 text-blue-800"
+                                    : payment.type === "REFUND"
+                                      ? "bg-rose-100 text-rose-800"
+                                      : "bg-amber-100 text-amber-800"
+                                )}
+                              >
+                                {PAYMENT_TYPE_LABELS[payment.type]}
+                              </span>
+                            )}
                           </div>
                           <div className="text-xs text-muted-foreground">
                             {formatDateTime(payment.paidAt)}
@@ -1103,7 +1122,7 @@ export function BookingDetailDrawer({
                 <input
                   type="number"
                   min={1}
-                  step={10000}
+                  step={1}
                   value={paymentAmount}
                   onChange={(e) => setPaymentAmount(Number(e.target.value))}
                   placeholder="Số tiền (₫)"
@@ -1120,6 +1139,28 @@ export function BookingDetailDrawer({
                   {Object.entries(PAYMENT_METHOD_LABELS).map(([key, label]) => (
                     <option key={key} value={key}>
                       {label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={paymentType}
+                  onChange={(e) =>
+                    setPaymentType(
+                      e.target.value as "PAYMENT" | "DEPOSIT" | "REFUND" | "DEBT"
+                    )
+                  }
+                  className="rounded-md border bg-background px-3 py-2 text-sm sm:col-span-2"
+                >
+                  {(
+                    Object.entries(PAYMENT_TYPE_LABELS) as Array<
+                      ["PAYMENT" | "DEPOSIT" | "REFUND" | "DEBT", string]
+                    >
+                  ).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      Loại giao dịch: {label}
+                      {key === "REFUND" || key === "DEBT"
+                        ? " (Chỉ ADMIN duyệt)"
+                        : ""}
                     </option>
                   ))}
                 </select>

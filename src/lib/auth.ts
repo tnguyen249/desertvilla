@@ -4,6 +4,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getLocalSessionEmail } from "@/lib/local-auth";
 
 export interface CurrentUserProfile {
+  id: string;
   email: string;
   name: string;
   role: UserRole;
@@ -40,7 +41,7 @@ export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null
         email: { equals: localEmail, mode: "insensitive" },
         isActive: true,
       },
-      select: { email: true, name: true, role: true },
+      select: { id: true, email: true, name: true, role: true },
     });
 
     return dbUser ?? null;
@@ -57,12 +58,17 @@ export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null
 
   const dbUser = await prisma.user.findFirst({
     where: { email: { equals: user.email, mode: "insensitive" } },
-    select: { email: true, name: true, role: true, isActive: true },
+    select: { id: true, email: true, name: true, role: true, isActive: true },
   });
 
   if (dbUser) {
     if (!dbUser.isActive) return null;
-    return { email: dbUser.email, name: dbUser.name, role: dbUser.role };
+    return {
+      id: dbUser.id,
+      email: dbUser.email,
+      name: dbUser.name,
+      role: dbUser.role,
+    };
   }
 
   // CHỈ tin cậy app_metadata.role (do server/admin quản lý). Tuyệt đối không đọc user_metadata.role.
@@ -75,6 +81,7 @@ export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null
     "Nhân viên";
 
   return {
+    id: user.id,
     email: user.email,
     name: fallbackName,
     role: metaRole ?? UserRole.RECEPTIONIST,
@@ -82,15 +89,43 @@ export async function getCurrentUserProfile(): Promise<CurrentUserProfile | null
 }
 
 export async function getCurrentUserRole(): Promise<{
+  id: string;
   email: string;
   role: UserRole;
 } | null> {
   const profile = await getCurrentUserProfile();
   if (!profile) return null;
-  return { email: profile.email, role: profile.role };
+  return { id: profile.id, email: profile.email, role: profile.role };
 }
 
 export function isManagerOrAdmin(role: UserRole | string | undefined): boolean {
   const normalized = normalizeUserRole(role);
   return normalized === UserRole.ADMIN || normalized === UserRole.MANAGER;
+}
+
+/**
+ * Kiểm tra quyền tầng API (defense-in-depth, không chỉ phụ thuộc middleware).
+ * Trả về `{ ok: true, user }` nếu hợp lệ, ngược lại trả về `NextResponse` lỗi 401/403.
+ */
+export async function checkPrivilegedApiAccess(): Promise<
+  | { ok: true; user: { id: string; email: string; role: UserRole } | null }
+  | { ok: false; status: 401 | 403; error: string }
+> {
+  const user = await getCurrentUserRole();
+  if (isAuthConfigured() && !user) {
+    return {
+      ok: false,
+      status: 401,
+      error: "Vui lòng đăng nhập để thực hiện thao tác này.",
+    };
+  }
+  if (user && !isManagerOrAdmin(user.role)) {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        "Bạn không có quyền truy cập chức năng này (chỉ dành cho Quản lý / Quản trị viên).",
+    };
+  }
+  return { ok: true, user };
 }

@@ -16,7 +16,8 @@ import {
   BOOKING_STATUS_BADGE_CLASSES,
   BOOKING_STATUS_LABELS,
 } from "@/lib/constants";
-import { formatCurrency, formatDate } from "@/lib/format";
+import { formatInTimeZone } from "date-fns-tz";
+import { APP_TIMEZONE, formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AppShell } from "@/components/layout/AppShell";
 import { BookingDetailDrawer } from "@/components/calendar/BookingDetailDrawer";
@@ -100,6 +101,20 @@ export function FrontDeskClient() {
       setBusyId(null);
     }
   };
+
+  const isOverdueCheckout = (booking: BookingDTO) => {
+    if (!data?.todayStr || booking.status !== "CHECKED_IN") return false;
+    const outStr = formatInTimeZone(
+      new Date(booking.checkOut),
+      APP_TIMEZONE,
+      "yyyy-MM-dd"
+    );
+    return outStr < data.todayStr;
+  };
+
+  const overdueInHouseCount = data
+    ? data.inHouse.filter((b) => isOverdueCheckout(b)).length
+    : 0;
 
   const currentList: BookingDTO[] = !data
     ? []
@@ -219,6 +234,11 @@ export function FrontDeskClient() {
             <div className="mt-1 text-2xl font-bold text-emerald-700">
               {data?.inHouse.length ?? 0}
             </div>
+            {overdueInHouseCount > 0 && (
+              <div className="mt-0.5 text-[11px] font-medium text-rose-600">
+                {overdueInHouseCount} đơn quá hạn trả phòng
+              </div>
+            )}
           </button>
 
           <button
@@ -294,6 +314,11 @@ export function FrontDeskClient() {
                       >
                         {BOOKING_STATUS_LABELS[booking.status]}
                       </span>
+                      {isOverdueCheckout(booking) && (
+                        <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                          Quá hạn trả phòng
+                        </span>
+                      )}
                       <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground">
                         {BOOKING_SOURCE_LABELS[booking.source]}
                       </span>

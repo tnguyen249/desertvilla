@@ -54,12 +54,15 @@ export async function GET(request: NextRequest) {
 
     const occupiedRoomIds = new Set(conflictingBookings.map((b) => b.roomId));
     const maintenanceCount = allRooms.filter(
-      (r) => r.housekeepingStatus === HousekeepingStatus.MAINTENANCE
+      (r) =>
+        r.housekeepingStatus === HousekeepingStatus.MAINTENANCE ||
+        r.housekeepingStatus === HousekeepingStatus.OOO
     ).length;
     const availableRooms = allRooms.filter(
       (room) =>
         !occupiedRoomIds.has(room.id) &&
-        room.housekeepingStatus !== HousekeepingStatus.MAINTENANCE
+        room.housekeepingStatus !== HousekeepingStatus.MAINTENANCE &&
+        room.housekeepingStatus !== HousekeepingStatus.OOO
     );
 
     return NextResponse.json({

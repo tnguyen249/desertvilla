@@ -880,7 +880,8 @@ export async function getCalendarData(params: {
   const availableTodayCount = allRooms.filter(
     (r) =>
       !occupiedRoomIds.has(r.id) &&
-      r.housekeepingStatus !== HousekeepingStatus.MAINTENANCE
+      r.housekeepingStatus !== HousekeepingStatus.MAINTENANCE &&
+      r.housekeepingStatus !== HousekeepingStatus.OOO
   ).length;
 
   return {

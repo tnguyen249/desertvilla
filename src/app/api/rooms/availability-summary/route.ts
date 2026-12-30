@@ -48,7 +48,9 @@ export async function GET(request: NextRequest) {
         include: {
           rooms: {
             where: {
-              housekeepingStatus: { not: HousekeepingStatus.MAINTENANCE },
+              housekeepingStatus: {
+                notIn: [HousekeepingStatus.MAINTENANCE, HousekeepingStatus.OOO],
+              },
             },
             select: { id: true },
           },
@@ -63,6 +65,7 @@ export async function GET(request: NextRequest) {
         },
         select: {
           roomId: true,
+          status: true,
           checkIn: true,
           checkOut: true,
         },
@@ -83,6 +86,10 @@ export async function GET(request: NextRequest) {
         const occupiedIds = new Set<string>();
         for (const booking of bookings) {
           if (!roomIds.has(booking.roomId)) continue;
+          // Đơn đã trả phòng sớm không còn chiếm phòng cho ngày hôm nay và tương lai
+          if (booking.status === BookingStatus.CHECKED_OUT && dateStr >= todayStr) {
+            continue;
+          }
           const bIn = booking.checkIn.getTime();
           const bOut = booking.checkOut.getTime();
           if (bIn < nightEnd && bOut > nightStart) {

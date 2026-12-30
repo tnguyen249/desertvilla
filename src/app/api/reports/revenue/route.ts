@@ -296,8 +296,11 @@ export async function GET(request: NextRequest) {
 
     const sellableRoomsCount = Math.max(
       1,
-      rooms.filter((r) => r.housekeepingStatus !== HousekeepingStatus.MAINTENANCE)
-        .length
+      rooms.filter(
+        (r) =>
+          r.housekeepingStatus !== HousekeepingStatus.MAINTENANCE &&
+          r.housekeepingStatus !== HousekeepingStatus.OOO
+      ).length
     );
     const totalRoomsCount = rooms.length;
 

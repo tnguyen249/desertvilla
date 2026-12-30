@@ -828,7 +828,9 @@ export async function processBookingEmailWebhook(
     // Chưa có -> tìm 1 phòng trống thuộc roomTypeName
     const candidateRooms = await tx.room.findMany({
       where: {
-        housekeepingStatus: { not: HousekeepingStatus.MAINTENANCE },
+        housekeepingStatus: {
+          notIn: [HousekeepingStatus.MAINTENANCE, HousekeepingStatus.OOO],
+        },
         roomType: {
           name: { equals: payload.roomTypeName, mode: "insensitive" },
         },

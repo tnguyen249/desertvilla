@@ -312,7 +312,11 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
               id: { not: existing.id },
               roomId: room.id,
               status: {
-                notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW],
+                notIn: [
+                  BookingStatus.CANCELLED,
+                  BookingStatus.NO_SHOW,
+                  BookingStatus.CHECKED_OUT,
+                ],
               },
               checkIn: { lt: checkOut },
               checkOut: { gt: checkIn },
@@ -364,7 +368,11 @@ export async function syncRoomIcal(roomId: string): Promise<RoomSyncResult> {
           where: {
             roomId: room.id,
             status: {
-              notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW],
+              notIn: [
+                BookingStatus.CANCELLED,
+                BookingStatus.NO_SHOW,
+                BookingStatus.CHECKED_OUT,
+              ],
             },
             checkIn: { lt: checkOut },
             checkOut: { gt: checkIn },
@@ -609,7 +617,13 @@ async function syncRoomIcalFeed(
         const conflict = await tx.booking.findFirst({
           where: {
             roomId: room.id,
-            status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
+            status: {
+              notIn: [
+                BookingStatus.CANCELLED,
+                BookingStatus.NO_SHOW,
+                BookingStatus.CHECKED_OUT,
+              ],
+            },
             checkIn: { lt: checkOut },
             checkOut: { gt: checkIn },
           },
@@ -836,7 +850,13 @@ export async function processBookingEmailWebhook(
       const conflict = await tx.booking.findFirst({
         where: {
           roomId: room.id,
-          status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
+          status: {
+            notIn: [
+              BookingStatus.CANCELLED,
+              BookingStatus.NO_SHOW,
+              BookingStatus.CHECKED_OUT,
+            ],
+          },
           checkIn: { lt: checkOut },
           checkOut: { gt: checkIn },
         },

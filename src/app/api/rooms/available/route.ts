@@ -38,7 +38,13 @@ export async function GET(request: NextRequest) {
       }),
       prisma.booking.findMany({
         where: {
-          status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
+          status: {
+            notIn: [
+              BookingStatus.CANCELLED,
+              BookingStatus.NO_SHOW,
+              BookingStatus.CHECKED_OUT,
+            ],
+          },
           checkIn: { lt: checkOutUtc },
           checkOut: { gt: checkInUtc },
         },

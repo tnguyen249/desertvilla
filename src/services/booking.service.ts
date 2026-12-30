@@ -89,7 +89,8 @@ export function validateDateRange(checkIn: Date, checkOut: Date): void {
 
 /**
  * Kiểm tra trùng lịch trong cùng một transaction.
- * Không cho phép 2 đơn có trạng thái khác CANCELLED / NO_SHOW giao thoa ngày trên cùng 1 phòng.
+ * Không cho phép 2 đơn còn hiệu lực giữ phòng (khác CANCELLED / NO_SHOW / CHECKED_OUT)
+ * giao thoa ngày trên cùng 1 phòng.
  */
 async function ensureNoOverlap(
   tx: Prisma.TransactionClient,
@@ -104,7 +105,11 @@ async function ensureNoOverlap(
     where: {
       roomId: params.roomId,
       status: {
-        notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW],
+        notIn: [
+          BookingStatus.CANCELLED,
+          BookingStatus.NO_SHOW,
+          BookingStatus.CHECKED_OUT,
+        ],
       },
       ...(params.excludeBookingId
         ? { id: { not: params.excludeBookingId } }
@@ -374,7 +379,8 @@ export async function updateBooking(id: string, input: UpdateBookingInput) {
     // Chỉ kiểm tra trùng lịch nếu trạng thái mới còn hiệu lực giữ phòng
     const occupiesRoom =
       nextStatus !== BookingStatus.CANCELLED &&
-      nextStatus !== BookingStatus.NO_SHOW;
+      nextStatus !== BookingStatus.NO_SHOW &&
+      nextStatus !== BookingStatus.CHECKED_OUT;
 
     if (occupiesRoom) {
       await ensureNoOverlap(tx, {
@@ -856,7 +862,13 @@ export async function getCalendarData(params: {
 
   const occupiedTodayBookings = await prisma.booking.findMany({
     where: {
-      status: { notIn: [BookingStatus.CANCELLED, BookingStatus.NO_SHOW] },
+      status: {
+        notIn: [
+          BookingStatus.CANCELLED,
+          BookingStatus.NO_SHOW,
+          BookingStatus.CHECKED_OUT,
+        ],
+      },
       checkIn: { lt: tomorrowEnd },
       checkOut: { gt: todayStart },
     },
